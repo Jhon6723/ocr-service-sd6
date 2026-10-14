@@ -12,17 +12,26 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 | [ADR-0002](adr/0002-postgresql.md) | PostgreSQL como base de datos del servicio de OCR | Aceptado | 2026-10-02 |
 | [ADR-0003](adr/0003-scrumban.md) | Scrumban como marco de trabajo del equipo | Aceptado | 2026-10-02 |
 | [ADR-0004](adr/0004-git-flow.md) | Git Flow como estrategia de ramas | Aceptado | 2026-10-02 |
+| [ADR-0005](adr/0005-scribe-js-motor-ocr.md) | Scribe.js como motor de OCR del servicio | Aceptado | 2026-10-13 |
+| [ADR-0006](adr/0006-rabbitmq.md) | RabbitMQ como broker de mensajería del servicio de OCR | Aceptado | 2026-10-13 |
 
 ## Contexto
 
 - El análisis de arquitectura recomendaba inicialmente la opción A (Python con FastAPI y Celery) por menor riesgo de portado. El equipo confirmó la opción C (Node.js + TypeScript + NestJS); se trata de una decisión del equipo, no de una superioridad medida de rendimiento. El análisis queda como insumo histórico en [`analisis-arquitectura-ocr.md`](./analisis-arquitectura-ocr.md).
 - PostgreSQL, ya común a las tres opciones del análisis, queda ahora registrado como decisión aceptada para el servicio nuevo.
+- Actualización 2026-10-13: el PO indicó que el OCR no puede ser el OCR nativo en Python. El equipo lo interpreta como exclusión de OCRmyPDF y de cualquier motor de OCR en Python (interpretación pendiente de confirmar con el PO), por lo que la recomendación previa de conservar OCRmyPDF + Tesseract deja de ser viable. La evaluación de alternativas, cola, mitigación de errores y capa anticorrupción está en [`evaluacion-tecnologias-pendientes.md`](./evaluacion-tecnologias-pendientes.md).
+- Actualización 2026-10-13 (reunión con el PO): el servicio de OCR no puede usar las mismas tecnologías que el legado, porque la extracción busca mejorar y optimizar el servicio. Quedan excluidos OCRmyPDF, Tesseract, Ghostscript, poppler-utils, unpaper, qpdf y Azure Document Intelligence. La recomendación candidata anterior (Tesseract CLI + poppler + Ghostscript) se retira por reutilizar el pipeline del legado.
+- Actualización 2026-10-13: el equipo eligió Scribe.js como motor de OCR ([ADR-0005](adr/0005-scribe-js-motor-ocr.md)) y RabbitMQ como broker de mensajería ([ADR-0006](adr/0006-rabbitmq.md)). Scribe.js queda pendiente de confirmación del PO por basar su reconocimiento en Tesseract compilado a WebAssembly; si el PO lo rechaza, se sustituirá mediante un ADR nuevo, previsiblemente por PaddleOCR en ONNX (ppu-paddle-ocr) + pdfjs-dist + pdf-lib.
 
 ## Temas aún pendientes (candidatos, no decididos)
 
-- Broker de mensajería: RabbitMQ o BullMQ + Redis.
+- Licencia del repositorio del servicio de OCR: Scribe.js es AGPL-3.0, por lo que el servicio debe publicarse bajo AGPL-3.0 o una licencia compatible. Debe decidirse antes de publicar o desplegar el servicio.
+- Confirmación del PO sobre Scribe.js frente a la restricción de no reutilizar tecnologías del legado.
+- Librería de integración de RabbitMQ con NestJS (transporter RMQ, @golevelup/nestjs-rabbitmq o amqplib) y topología de colas, reintentos y DLX.
 - ORM y framework de migraciones.
-- Confirmación del motor de OCR (conservar OCRmyPDF + Tesseract es recomendación, no decisión).
+- Adaptador cloud secundario de OCR (Google Cloud Vision) y política de fallback.
+- Estrategia de mitigación de errores (reintentos, DLQ, idempotencia, outbox, circuit breaker).
+- Despliegue de la capa anticorrupción: servicio separado con plugin parser delgado en el monolito (recomendación candidata) o plugin completo dentro del monolito.
 - IdP (Keycloak u otro) y mapeo de identidades/permisos con el legado.
 - Proveedor de object storage para binarios y artefactos.
 - Contratos exactos de la API y esquema de persistencia del servicio.
