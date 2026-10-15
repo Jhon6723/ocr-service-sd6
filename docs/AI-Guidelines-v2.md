@@ -2,7 +2,7 @@
 
 Proyecto Capstone, Desarrollo de Software 6 (Universidad Jala). Servicio de OCR extraído de Paperless-ngx.
 
-- Versión: 1.0
+- Versión: 2.0
 - Fecha: 2026-10-14
 - Estado: aceptado por el equipo del capstone el 2026-10-14. Pendiente registrarlo como ADR en el [registro de decisiones](decisions.md). Ninguna directriz implica aprobación del PO.
 - Insumos: [visión del capstone](capstone.md), [ADR-0001](adr/0001-nestjs-node-typescript.md) a [ADR-0006](adr/0006-rabbitmq.md), laboratorio E.2 Actividad 1 (comparación Kilo Code, Devin CLI y trabajo manual) y material de la Semana 2.
