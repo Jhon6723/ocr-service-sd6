@@ -1,0 +1,57 @@
+# PoC stack: Paperless-ngx (with the ACL plugin installed) + broker + ACL mock.
+# Usage:
+#   docker compose -f docker-compose.poc.yml up -d --build
+#   cp ../samples/multi-page-digital.pdf consume/
+#   docker compose -f docker-compose.poc.yml logs -f webserver
+services:
+  broker:
+    image: docker.io/valkey/valkey:9-alpine
+    volumes:
+      - redisdata:/data
+
+  acl:
+    build:
+      context: ..
+      dockerfile: docker/acl.Dockerfile
+    environment:
+      PORT: "3010"
+      ACL_BEARER_TOKEN: poc-acl-token
+      OCR_BEARER_TOKEN: poc-ocr-token
+      OCR_API_URL: http://127.0.0.1:3010
+      OCR_MOCK_DELAY_MS: "800"
+    ports:
+      - "3010:3010"
+
+  webserver:
+    build:
+      context: ..
+      dockerfile: docker/paperless.Dockerfile
+    depends_on:
+      - broker
+      - acl
+    ports:
+      - "8001:8000"
+    volumes:
+      - data:/usr/src/paperless/data
+      - media:/usr/src/paperless/media
+      - ./export:/usr/src/paperless/export
+      - ./consume:/usr/src/paperless/consume
+    env_file: docker-compose.env
+    environment:
+      PAPERLESS_REDIS: redis://broker:6379
+      PAPERLESS_DBENGINE: sqlite
+      # Enable remote-capable parsers for every document so the plugin is
+      # eligible (uses_remote_service=True). Without this, only workflow-
+      # flagged documents can reach the ACL.
+      PAPERLESS_REMOTE_OCR_MODE: always
+      # Plugin configuration (read by paperless_acl_parser.config).
+      PAPERLESS_ACL_URL: http://acl:3010
+      PAPERLESS_ACL_TOKEN: poc-acl-token
+      PAPERLESS_ACL_SCORE: "20"
+      # Poll instead of inotify so the demo is deterministic everywhere.
+      PAPERLESS_CONSUMER_POLLING: "5"
+
+volumes:
+  data:
+  media:
+  redisdata:

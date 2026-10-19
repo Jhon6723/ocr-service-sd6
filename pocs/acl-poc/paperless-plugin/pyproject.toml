@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "paperless-acl-parser"
+version = "0.1.0"
+description = "Thin Paperless-ngx parser plugin that forwards parsing to the OCR anti-corruption layer (capstone PoC)"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.entry-points."paperless_ngx.parsers"]
+acl_ocr = "paperless_acl_parser.parser:AclOcrParser"
+
+[tool.setuptools.packages.find]
+where = ["src"]
