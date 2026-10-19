@@ -3,46 +3,52 @@
 
 LAYOUT_TOP_DOWN()
 
-title C4 Nivel 2 — Paperless-ngx: arquitectura de transición
+title C4 Nivel 2 — Paperless-ngx: arquitectura de transición con Capa Anticorrupción (ACL)
 
+AddElementTag("poc", $bgColor="#D5E8D4", $fontColor="#1B3B1B", $borderColor="#2E7D32", $legendText="Validado en PoC (Fase 1)")
 AddElementTag("futuro", $bgColor="#FFF2CC", $fontColor="#333333", $borderColor="#B8860B", $legendText="Futuro / planeado")
+AddRelTag("pocRel", $lineColor="#2E7D32", $legendText="Flujo validado en PoC")
 AddRelTag("planeada", $lineColor="#B8860B", $lineStyle=DashedLine(), $legendText="Integración planeada")
 
 Person(usuario, "Usuario final", "Carga y consulta documentos.")
 Person(admin, "Administrador", "Administra usuarios y configuración.")
 
-System_Ext(iam, "Proveedor de identidad / IAM", "Futuro. Proveedor por definir. Autenticación centralizada.", $tags="futuro")
+System_Ext(iam, "Proveedor de identidad / IAM", "Candidato: Keycloak. Emite tokens OIDC (SPA) y client credentials (monolito / ACL). Simulado en PoC con bearer tokens por alcance.", $tags="futuro")
 
 System_Boundary(sistema, "Sistema de gestión documental — Paperless-ngx y modernización") {
 
-    Container(spa, "Frontend SPA", "Angular / TypeScript", "Actual. Interfaz de usuario.")
+    Boundary(legado, "Subsistema legado — Paperless-ngx") {
+        Container(spa, "Frontend SPA", "Angular / TypeScript", "Actual. Interfaz de usuario.")
 
-    Container(monolito, "Monolito Paperless-ngx", "Python / Django / Django REST Framework", "Actual. Gestión documental, permisos y workflows. Conserva la búsqueda durante fase 1.")
+        Container(monolito, "Monolito Paperless-ngx", "Python / Django / Django REST Framework", "Actual. Gestión documental, permisos y workflows. Conserva la búsqueda durante fase 1.")
 
-    Container(celery, "Worker del legado", "Python / Celery", "Actual. Pipeline de consumo documental. Ejecuta OCR local hasta su extracción.")
+        Container(celery, "Worker del legado + Plugin Parser Delgado", "Python / Celery + entry point paperless_ngx.parsers", "Actual + plugin PoC (AclOcrParser). Delega parse() a la ACL cuando score > 10; revierte a Tesseract local si score = None (Strangler Fig).")
 
-    ContainerQueue(brokerLegado, "Broker del legado", "Redis / Valkey", "Actual. Cola de tareas Celery.")
+        ContainerQueue(brokerLegado, "Broker del legado", "Redis / Valkey", "Actual. Cola de tareas Celery.")
 
-    ContainerDb(dbLegado, "Base de datos del legado", "Motor según configuración desplegada", "Actual. Documentos, usuarios, permisos y metadatos.")
+        ContainerDb(dbLegado, "Base de datos del legado", "PostgreSQL / SQLite", "Actual. Documentos, usuarios, permisos y metadatos. La ACL nunca escribe aquí.")
 
-    ContainerDb(archivosLegado, "Almacenamiento del legado", "Filesystem / volumen persistente", "Actual. Originales, archivos y miniaturas.")
-
-    Boundary(ocr, "Servicio OCR — Futuro, fase 1") {
-
-        Container(ocrApi, "API OCR", "NestJS / Node.js / TypeScript", "Stack confirmado. Crea trabajos y entrega estados y resultados.", $tags="futuro")
-
-        Container(ocrWorker, "Worker OCR", "NestJS / Node.js / TypeScript", "Procesa trabajos. Motor pendiente de confirmar: OCRmyPDF + Tesseract como candidato.", $tags="futuro")
-
-        ContainerDb(dbOcr, "Base de datos OCR", "PostgreSQL", "Persistencia propia de trabajos, estados y resultados.", $tags="futuro")
+        ContainerDb(archivosLegado, "Almacenamiento del legado", "Filesystem / volumen persistente", "Actual. Originales, archivos PDF y miniaturas.")
     }
 
-    ContainerQueue(colaOcr, "Cola OCR", "Por definir: RabbitMQ o BullMQ sobre Redis", "Transporta identificadores de trabajos y referencias a archivos.", $tags="futuro")
+    Container(acl, "Capa Anticorrupción (ACL)", "NestJS / Node.js / TypeScript", "Aísla modelos. Expone POST /acl/v1/parse (síncrono para ParserProtocol) y traduce al ciclo asíncrono de OcrJob con polling acotado y mapeo de errores.", $tags="poc")
 
-    ContainerDb(artefactos, "Almacenamiento OCR", "Tecnología por definir", "Propuesto. Archivos de entrada y artefactos de salida.", $tags="futuro")
+    Boundary(ocr, "Microservicio OCR — Fase 1 (Mock en PoC)") {
+
+        Container(ocrApi, "API OCR (Mock en PoC)", "NestJS / Node.js / TypeScript — ADR-0001", "Contrato /v1/ocr/jobs (POST 202, GET estado, GET resultado). En la PoC usa almacén en memoria y motor simulado.", $tags="poc")
+
+        Container(ocrWorker, "Worker OCR", "NestJS / Node.js / TypeScript + Scribe.js — ADR-0005", "Ejecuta el reconocimiento detrás del puerto OcrEngine. Simulado con retardo determinista en la PoC.", $tags="futuro")
+
+        ContainerDb(dbOcr, "Base de datos OCR", "PostgreSQL — ADR-0002", "Persistencia propia de OcrJob, estados, intentos y referencias. En memoria durante la PoC.", $tags="futuro")
+    }
+
+    ContainerQueue(colaOcr, "Cola OCR", "RabbitMQ (quorum queues + DLX) — ADR-0006", "Transporta identificadores de jobs y referencias a artefactos; nunca el binario.", $tags="futuro")
+
+    ContainerDb(artefactos, "Almacenamiento de artefactos OCR", "Object storage S3-compatible (candidato)", "Archivos de entrada y PDFs buscables generados.", $tags="futuro")
 
     Container(busqueda, "Microservicio de búsqueda", "Stack por definir", "Futuro, fase 2. Indexación y consultas de documentos.", $tags="futuro")
 
-    ContainerDb(indice, "Almacén e índice de búsqueda", "Tecnología por definir", "Futuro, fase 2. Datos necesarios para buscar documentos.", $tags="futuro")
+    ContainerDb(indice, "Almacén e índice de búsqueda", "Tecnología por definir", "Futuro, fase 2. Índice documental.", $tags="futuro")
 }
 
 Rel(usuario, spa, "Carga y consulta documentos")
@@ -51,27 +57,30 @@ Rel(admin, spa, "Administra el sistema")
 Rel(spa, monolito, "Carga, consulta y administra", "HTTP API")
 Rel(monolito, dbLegado, "Lee y escribe", "SQL")
 Rel(monolito, archivosLegado, "Lee documentos y miniaturas", "Filesystem")
-Rel(monolito, brokerLegado, "Encola tareas Celery", "Protocolo del broker")
-Rel(brokerLegado, celery, "Entrega tareas", "Protocolo del broker")
-Rel(celery, dbLegado, "Persiste texto y metadatos", "SQL")
-Rel(celery, archivosLegado, "Lee y guarda archivos", "Filesystem")
+Rel(monolito, brokerLegado, "Encola tareas consume_file", "Protocolo Redis")
+Rel(brokerLegado, celery, "Entrega tareas", "Protocolo Redis")
+Rel(celery, dbLegado, "Persiste Document.content y metadatos", "SQL")
+Rel(celery, archivosLegado, "Lee original y guarda archive.pdf / miniatura", "Filesystem")
 
-Rel(celery, ocrApi, "Adaptador planeado: crea trabajo, consulta estado y recupera resultado", "HTTPS / API REST", $tags="planeada")
-Rel(ocrApi, dbOcr, "Registra trabajos y consulta resultados", "SQL", $tags="planeada")
-Rel(ocrApi, colaOcr, "Publica identificadores y referencias", "Protocolo por definir", $tags="planeada")
-Rel(colaOcr, ocrWorker, "Entrega trabajos", "Protocolo por definir", $tags="planeada")
-Rel(ocrApi, artefactos, "Guarda archivos de entrada", "Interfaz por definir", $tags="planeada")
-Rel(ocrWorker, artefactos, "Lee entrada y guarda artefactos de salida", "Interfaz por definir", $tags="planeada")
-Rel(ocrWorker, dbOcr, "Actualiza estados y resultados", "SQL", $tags="planeada")
+Rel(celery, acl, "1. POST /acl/v1/parse (documento + opciones)", "HTTP / JSON + Bearer token (alcance acl)", $tags="pocRel")
+Rel(acl, ocrApi, "2. POST /v1/ocr/jobs, polling GET /jobs/{id} y GET /jobs/{id}/result", "HTTP / JSON + Bearer token (alcance ocr)", $tags="pocRel")
 
-Rel(monolito, busqueda, "Envía cambios documentales para indexación", "Contrato por definir", $tags="planeada")
-Rel(monolito, busqueda, "Realiza consultas de búsqueda", "API planeada", $tags="planeada")
+Rel(acl, artefactos, "Sube archivo de entrada y recupera artefactos", "API S3 / HTTPS", $tags="planeada")
+Rel(ocrApi, dbOcr, "Registra OcrJob y consulta estado/resultado", "SQL", $tags="planeada")
+Rel(ocrApi, colaOcr, "Publica jobId y referencia a artefacto", "AMQP 0-9-1", $tags="planeada")
+Rel(colaOcr, ocrWorker, "Entrega jobs con ack manual y DLX", "AMQP 0-9-1", $tags="planeada")
+Rel(ocrWorker, artefactos, "Lee entrada y escribe PDF buscable", "API S3 / HTTPS", $tags="planeada")
+Rel(ocrWorker, dbOcr, "Actualiza estado y resultado del job", "SQL", $tags="planeada")
+
+Rel(monolito, busqueda, "Envía cambios documentales para indexación", "Contrato por definir (fase 2)", $tags="planeada")
+Rel(monolito, busqueda, "Realiza consultas de búsqueda", "API planeada (fase 2)", $tags="planeada")
 Rel(busqueda, indice, "Actualiza y consulta el índice", "Interfaz por definir", $tags="planeada")
 
-Rel(spa, iam, "Autentica al usuario", "OIDC / HTTPS", $tags="planeada")
-Rel(monolito, iam, "Integra identidad con usuarios del legado", "Mecanismo por definir", $tags="planeada")
-Rel(ocrApi, iam, "Obtiene configuración y claves para validar tokens", "OIDC / JWKS / HTTPS", $tags="planeada")
-Rel(busqueda, iam, "Obtiene configuración y claves para validar tokens", "OIDC / JWKS / HTTPS", $tags="planeada")
+Rel(spa, iam, "Autentica al usuario (OIDC code + PKCE)", "OIDC / HTTPS", $tags="planeada")
+Rel(celery, iam, "Obtiene token client credentials para invocar la ACL", "OAuth2 / HTTPS", $tags="planeada")
+Rel(acl, iam, "Valida token entrante y obtiene token client credentials hacia OCR", "OAuth2 / JWKS / HTTPS", $tags="planeada")
+Rel(ocrApi, iam, "Valida tokens y alcances (JWKS)", "OIDC / JWKS / HTTPS", $tags="planeada")
+Rel(busqueda, iam, "Valida tokens y alcances (JWKS)", "OIDC / JWKS / HTTPS", $tags="planeada")
 
 SHOW_LEGEND()
 
