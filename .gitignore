@@ -1,0 +1,29 @@
+# Dependencias y salida de build de los PoCs (Node.js / TypeScript / Python)
+node_modules/
+dist/
+coverage/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+
+# Secretos y configuración local
+.env
+.env.*
+!.env.example
+
+# Cachés y artefactos de herramientas
+.jest-cache/
+*.tsbuildinfo
+.npm/
+.turbo/
+
+# Sistema operativo y editores
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+
+# NOTA: los *.log dentro de logs/ NO se ignoran: son evidencia
+# de las sesiones de IA y forman parte del entregable.
