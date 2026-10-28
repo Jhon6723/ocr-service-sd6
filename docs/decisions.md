@@ -14,6 +14,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 | [ADR-0004](adr/0004-git-flow.md) | Git Flow como estrategia de ramas | Aceptado | 2026-10-02 |
 | [ADR-0005](adr/0005-scribe-js-motor-ocr.md) | Scribe.js como motor de OCR del servicio | Aceptado | 2026-10-13 |
 | [ADR-0006](adr/0006-rabbitmq.md) | RabbitMQ como broker de mensajería del servicio de OCR | Aceptado | 2026-10-13 |
+| [ADR-0008](adr/0008-circuit-breaker-acl.md) | Circuit breaker en las llamadas remotas salientes de la ACL | Propuesto | 2026-10-25 |
 
 ## Contexto
 
@@ -30,7 +31,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 - Librería de integración de RabbitMQ con NestJS (transporter RMQ, @golevelup/nestjs-rabbitmq o amqplib) y topología de colas, reintentos y DLX.
 - ORM y framework de migraciones.
 - Adaptador cloud secundario de OCR (Google Cloud Vision) y política de fallback.
-- Estrategia de mitigación de errores (reintentos, DLQ, idempotencia, outbox, circuit breaker).
+- Estrategia de mitigación de errores (reintentos, DLQ, idempotencia, outbox, circuit breaker). El circuit breaker en la ACL quedó propuesto en [ADR-0008](adr/0008-circuit-breaker-acl.md); el resto de la estrategia sigue abierto.
 - Despliegue de la capa anticorrupción: servicio separado con plugin parser delgado en el monolito (recomendación candidata) o plugin completo dentro del monolito.
 - IdP (Keycloak u otro) y mapeo de identidades/permisos con el legado.
 - Proveedor de object storage para binarios y artefactos.
