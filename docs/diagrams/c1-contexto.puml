@@ -1,0 +1,34 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Context.puml
+
+' Fuente versionada del diagrama C4 Nivel 1 entregado en el Laboratorio E.1.
+' Revisado en el Laboratorio E.4 contra el analisis 12FA: sin cambios de contenido
+' (ver docs/arquitectura-c3-fase1.md, seccion 1.1).
+
+LAYOUT_LEFT_RIGHT()
+
+title C4 Nivel 1 - Contexto
+
+Person(usuario, "Usuario final", "Carga, consulta y gestiona documentos")
+Person(admin, "Administrador", "Administra usuarios, documentos y permisos")
+
+System(paperless, "Paperless-ngx", "Sistema de gestión de documentos digitales")
+
+System_Ext(almacenamiento, "Almacenamiento de documentos", "Almacena los archivos de documentos")
+System_Ext(iam, "Autenticación / IAM", "Gestiona la identidad, autenticación y permisos")
+System_Ext(correo, "Servicio de correo", "Envía notificaciones por correo")
+System_Ext(ocr, "Microservicio OCR [Futuro]", "Servicio futuro para la extracción de texto")
+System_Ext(busqueda, "Microservicio de Búsqueda [Futuro]", "Servicio futuro para búsqueda e indexación")
+
+Rel(usuario, paperless, "Carga y consulta documentos")
+Rel(admin, paperless, "Administra usuarios y documentos")
+
+Rel(paperless, almacenamiento, "Almacena documentos")
+Rel(paperless, iam, "Autenticación y permisos")
+Rel(paperless, correo, "Envía notificaciones")
+Rel(paperless, ocr, "Envía documentos para procesamiento")
+Rel_Back(paperless, ocr, "Devuelve texto extraído")
+Rel(paperless, busqueda, "Solicita búsquedas")
+Rel_Back(paperless, busqueda, "Devuelve resultados")
+
+@enduml

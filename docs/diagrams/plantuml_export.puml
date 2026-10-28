@@ -3,17 +3,22 @@
 
 LAYOUT_TOP_DOWN()
 
-title C4 Nivel 2 — Paperless-ngx: arquitectura de transición con Capa Anticorrupción (ACL)
+title C4 Nivel 2 — Paperless-ngx: arquitectura de transición con Capa Anticorrupción (ACL)\nRevisión E.4: cambios derivados del análisis 12 Factor App resaltados en morado
 
 AddElementTag("poc", $bgColor="#D5E8D4", $fontColor="#1B3B1B", $borderColor="#2E7D32", $legendText="Validado en PoC (Fase 1)")
 AddElementTag("futuro", $bgColor="#FFF2CC", $fontColor="#333333", $borderColor="#B8860B", $legendText="Futuro / planeado")
+AddElementTag("cambio12fa", $borderColor="#7B1FA2", $borderThickness="4", $legendText="Cambio derivado del análisis 12FA (E.4)")
+AddElementTag("nuevo12fa", $bgColor="#E1D5E7", $fontColor="#2E0F3D", $borderColor="#7B1FA2", $borderThickness="4", $legendText="Elemento nuevo derivado del análisis 12FA (E.4)")
 AddRelTag("pocRel", $lineColor="#2E7D32", $legendText="Flujo validado en PoC")
 AddRelTag("planeada", $lineColor="#B8860B", $lineStyle=DashedLine(), $legendText="Integración planeada")
+AddRelTag("rel12fa", $lineColor="#7B1FA2", $textColor="#7B1FA2", $lineStyle=DashedLine(), $legendText="Relación nueva derivada del análisis 12FA (E.4)")
 
 Person(usuario, "Usuario final", "Carga y consulta documentos.")
 Person(admin, "Administrador", "Administra usuarios y configuración.")
 
 System_Ext(iam, "Proveedor de identidad / IAM", "Candidato: Keycloak. Emite tokens OIDC (SPA) y client credentials (monolito / ACL). Simulado en PoC con bearer tokens por alcance.", $tags="futuro")
+
+System_Ext(observabilidad, "Plataforma de logs y métricas del entorno", "Tecnología por definir. [12FA XI] Captura los flujos stdout/stderr de cada proceso; ningún servicio nuevo escribe ni rota archivos de log.", $tags="nuevo12fa")
 
 System_Boundary(sistema, "Sistema de gestión documental — Paperless-ngx y modernización") {
 
@@ -22,7 +27,7 @@ System_Boundary(sistema, "Sistema de gestión documental — Paperless-ngx y mod
 
         Container(monolito, "Monolito Paperless-ngx", "Python / Django / Django REST Framework", "Actual. Gestión documental, permisos y workflows. Conserva la búsqueda durante fase 1.")
 
-        Container(celery, "Worker del legado + Plugin Parser Delgado", "Python / Celery + entry point paperless_ngx.parsers", "Actual + plugin PoC (AclOcrParser). Delega parse() a la ACL cuando score > 10; revierte a Tesseract local si score = None (Strangler Fig).")
+        Container(celery, "Worker del legado + Plugin Parser Delgado", "Python / Celery + entry point paperless_ngx.parsers", "Actual + plugin PoC (AclOcrParser). Delega parse() a la ACL cuando score > 10; revierte a Tesseract local si score = None (Strangler Fig). [12FA III] URL, token, timeout y score solo por variables PAPERLESS_ACL_*.", $tags="cambio12fa")
 
         ContainerQueue(brokerLegado, "Broker del legado", "Redis / Valkey", "Actual. Cola de tareas Celery.")
 
@@ -31,20 +36,22 @@ System_Boundary(sistema, "Sistema de gestión documental — Paperless-ngx y mod
         ContainerDb(archivosLegado, "Almacenamiento del legado", "Filesystem / volumen persistente", "Actual. Originales, archivos PDF y miniaturas.")
     }
 
-    Container(acl, "Capa Anticorrupción (ACL)", "NestJS / Node.js / TypeScript", "Aísla modelos. Expone POST /acl/v1/parse (síncrono para ParserProtocol) y traduce al ciclo asíncrono de OcrJob con polling acotado y mapeo de errores.", $tags="poc")
+    Container(acl, "Capa Anticorrupción (ACL)", "NestJS / Node.js / TypeScript", "Aísla modelos. Expone POST /acl/v1/parse (síncrono para ParserProtocol) y traduce al ciclo asíncrono de OcrJob con polling acotado y mapeo de errores. [12FA III, VI, VII] Sin estado, configuración solo por entorno, HTTP propio en $PORT.", $tags="cambio12fa+poc")
 
     Boundary(ocr, "Microservicio OCR — Fase 1 (Mock en PoC)") {
 
-        Container(ocrApi, "API OCR (Mock en PoC)", "NestJS / Node.js / TypeScript — ADR-0001", "Contrato /v1/ocr/jobs (POST 202, GET estado, GET resultado). En la PoC usa almacén en memoria y motor simulado.", $tags="poc")
+        Container(ocrApi, "API OCR (Mock en PoC)", "NestJS / Node.js / TypeScript — ADR-0001", "Contrato /v1/ocr/jobs (POST 202, GET estado, GET resultado). En la PoC usa almacén en memoria y motor simulado. [12FA VI, VII, VIII] Proceso web propio en $PORT, separado de la ACL (en la PoC comparten proceso).", $tags="cambio12fa+poc")
 
-        Container(ocrWorker, "Worker OCR", "NestJS / Node.js / TypeScript + Scribe.js — ADR-0005", "Ejecuta el reconocimiento detrás del puerto OcrEngine. Simulado con retardo determinista en la PoC.", $tags="futuro")
+        Container(ocrWorker, "Worker OCR (N réplicas)", "NestJS / Node.js / TypeScript + Scribe.js — ADR-0005", "Ejecuta el reconocimiento detrás del puerto OcrEngine. [12FA VI, VIII, IX] Sin estado local (temporal efímero por job), escala por réplicas con prefetch 1 y apagado ordenado que devuelve el mensaje sin ack.", $tags="cambio12fa+futuro")
 
-        ContainerDb(dbOcr, "Base de datos OCR", "PostgreSQL — ADR-0002", "Persistencia propia de OcrJob, estados, intentos y referencias. En memoria durante la PoC.", $tags="futuro")
+        Container(ocrAdmin, "Procesos administrativos OCR", "Misma imagen y configuración que API / Worker", "[12FA XII] Procesos one-off: migraciones del esquema, reproceso controlado de la DLQ y recuperación de jobs atascados. Se ejecutan como tareas efímeras, nunca dentro de un contenedor en ejecución.", $tags="nuevo12fa")
+
+        ContainerDb(dbOcr, "Base de datos OCR", "PostgreSQL — ADR-0002", "Persistencia propia de OcrJob, estados, intentos, outbox y referencias. [12FA IV] Recurso adjunto por URL en DATABASE_URL.", $tags="cambio12fa+futuro")
     }
 
-    ContainerQueue(colaOcr, "Cola OCR", "RabbitMQ (quorum queues + DLX) — ADR-0006", "Transporta identificadores de jobs y referencias a artefactos; nunca el binario.", $tags="futuro")
+    ContainerQueue(colaOcr, "Cola OCR", "RabbitMQ (quorum queues + DLX) — ADR-0006", "Transporta identificadores de jobs y referencias a artefactos; nunca el binario. [12FA IV] Recurso adjunto por URL AMQP en entorno.", $tags="cambio12fa+futuro")
 
-    ContainerDb(artefactos, "Almacenamiento de artefactos OCR", "Object storage S3-compatible (candidato)", "Archivos de entrada y PDFs buscables generados.", $tags="futuro")
+    ContainerDb(artefactos, "Almacenamiento de artefactos OCR", "Object storage S3-compatible (MinIO en desarrollo, S3 en despliegue)", "Archivos de entrada y PDFs buscables generados. [12FA IV, VI, X] Sustituye el disco local compartido; misma API S3 en todos los entornos.", $tags="cambio12fa+futuro")
 
     Container(busqueda, "Microservicio de búsqueda", "Stack por definir", "Futuro, fase 2. Indexación y consultas de documentos.", $tags="futuro")
 
@@ -66,11 +73,18 @@ Rel(celery, acl, "1. POST /acl/v1/parse (documento + opciones)", "HTTP / JSON + 
 Rel(acl, ocrApi, "2. POST /v1/ocr/jobs, polling GET /jobs/{id} y GET /jobs/{id}/result", "HTTP / JSON + Bearer token (alcance ocr)", $tags="pocRel")
 
 Rel(acl, artefactos, "Sube archivo de entrada y recupera artefactos", "API S3 / HTTPS", $tags="planeada")
-Rel(ocrApi, dbOcr, "Registra OcrJob y consulta estado/resultado", "SQL", $tags="planeada")
-Rel(ocrApi, colaOcr, "Publica jobId y referencia a artefacto", "AMQP 0-9-1", $tags="planeada")
+Rel(ocrApi, dbOcr, "Registra OcrJob + outbox en una transacción y consulta estado/resultado", "SQL", $tags="planeada")
+Rel(ocrApi, colaOcr, "Publica jobId y referencia a artefacto (relay del outbox)", "AMQP 0-9-1", $tags="planeada")
 Rel(colaOcr, ocrWorker, "Entrega jobs con ack manual y DLX", "AMQP 0-9-1", $tags="planeada")
 Rel(ocrWorker, artefactos, "Lee entrada y escribe PDF buscable", "API S3 / HTTPS", $tags="planeada")
 Rel(ocrWorker, dbOcr, "Actualiza estado y resultado del job", "SQL", $tags="planeada")
+
+Rel(ocrAdmin, dbOcr, "Aplica migraciones y repara jobs atascados", "SQL", $tags="rel12fa")
+Rel(ocrAdmin, colaOcr, "Reencola mensajes de la DLQ bajo demanda", "AMQP 0-9-1", $tags="rel12fa")
+
+Rel(acl, observabilidad, "Logs JSON con correlation id", "stdout", $tags="rel12fa")
+Rel(ocrApi, observabilidad, "Logs JSON con correlation id", "stdout", $tags="rel12fa")
+Rel(ocrWorker, observabilidad, "Logs JSON con correlation id", "stdout", $tags="rel12fa")
 
 Rel(monolito, busqueda, "Envía cambios documentales para indexación", "Contrato por definir (fase 2)", $tags="planeada")
 Rel(monolito, busqueda, "Realiza consultas de búsqueda", "API planeada (fase 2)", $tags="planeada")
