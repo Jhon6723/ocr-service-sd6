@@ -4,7 +4,7 @@ Laboratorio E.4, Actividad 2 (tareas 1 y 2) — Proyecto Capstone, Desarrollo de
 
 - Fecha: 2026-10-25 (actualizado 2026-10-27 con los diagramas entregados por el equipo)
 - Diagramas en `diagrams/`
-- Insumos: [`12fa-diagnostico-adopcion.md`](12fa-diagnostico-adopcion.md) (Actividad 1), [`poc-acl-registro-decisiones.md`](poc-acl-registro-decisiones.md), [`evaluacion-tecnologias-pendientes.md`](evaluacion-tecnologias-pendientes.md) (secciones 4 y 5), [`modelo-autenticacion-ocr.md`](modelo-autenticacion-ocr.md), [`decisions.md`](decisions.md) y ADR 0001, 0002, 0005 y 0006
+- Insumos: [`12fa-diagnostico-adopcion.md`](12fa-diagnostico-adopcion.md) (Actividad 1), [`poc-acl-registro-decisiones.md`](poc-acl-registro-decisiones.md), [`evaluacion-tecnologias-pendientes.md`](evaluacion-tecnologias-pendientes.md) (secciones 4 y 5), [`modelo-autenticacion-ocr.md`](modelo-autenticacion-ocr.md), [`orquestacion-coreografia-flujos.md`](orquestacion-coreografia-flujos.md) (Laboratorio E.5), [`decisions.md`](decisions.md) y ADR 0001, 0002, 0005 y 0006
 - Código base de los C3: `../pocs/acl-poc/acl-service/src/` y `../pocs/acl-poc/paperless-plugin/`
 
 Este documento registra la revisión C1/C2 y describe los diagramas C3/C4 entregados en el laboratorio: C3-1 (plugin parser + ACL), C3-2 (capas de la API OCR), C3-4 (dominio y clases) y db-schema (esquema PostgreSQL). La sección 6 recoge las brechas detectadas al contrastar los diagramas con los ADR y el contrato validado en la PoC, con propuesta de conciliación para cada una.

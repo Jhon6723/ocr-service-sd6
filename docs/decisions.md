@@ -36,6 +36,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 - IdP (Keycloak u otro) y mapeo de identidades/permisos con el legado.
 - Proveedor de object storage para binarios y artefactos.
 - Contratos exactos de la API y esquema de persistencia del servicio. Propuesta de diseño C3 de la Fase 1 (estructura hexagonal ligera en ACL y servicio OCR, esquema de OcrJob con estados PENDING y DEAD_LETTERED, outbox sin inbox, DTOs propios del contrato OCR en la ACL) en [`arquitectura-c3-fase1.md`](./arquitectura-c3-fase1.md), pendiente de revisión del equipo.
+- Patrones de comunicación entre el subsistema legado y el modernizado (análisis de orquestación vs. coreografía y diagramas de interacción para subida al Legacy y subida al Modern, Laboratorio E.5) documentados en [`orquestacion-coreografia-flujos.md`](./orquestacion-coreografia-flujos.md).
 - Frecuencia de las ceremonias Scrumban, límites de WIP y herramienta del tablero.
 - Detalles operativos de Git Flow: estrategia de merge, protección de ramas, sintaxis de tags, hosting y cadencia de releases.
 
