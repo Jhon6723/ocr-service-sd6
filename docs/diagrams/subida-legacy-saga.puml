@@ -1,0 +1,81 @@
+@startuml
+title Subida de documento al sistema Legacy (Fase 1 / Coexistencia)\nVista vertical de componentes y canales (estilo Saga)
+top to bottom direction
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName sans-serif
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam roundCorner 8
+skinparam ArrowColor #334155
+skinparam ArrowThickness 1.5
+
+skinparam rectangle {
+  BorderColor #334155
+  FontColor #0F172A
+}
+
+actor "Usuario final\n(SPA Paperless-ngx)" as User #E2E8F0
+
+package "1. Subsistema Legacy (Paperless-ngx)" as PkgLegacy #EFF6FF {
+  rectangle "API Monolito\n(PostDocumentView)" as LegacyAPI #DBEAFE
+  storage "Filesystem Legacy\n(media/ y scratch/)" as LegacyFS #E0E7FF
+  queue "Broker Legacy\n(Redis / Valkey)\ncanal: consume_file" as Redis #FEF3C7
+  rectangle "Worker Celery + Plugin Delgado\n<<Orquestador de ingesta>>\n(consume_file + AclOcrParser)" as CeleryWorker #BFDBFE {
+    rectangle "<<aggregate>>\nDocument" as DocAgg #93C5FD
+  }
+  database "Base de datos Legacy\n(PostgreSQL / SQLite)" as LegacyDB #E0E7FF
+}
+
+package "2. Frontera e Identidad" as PkgACL #FEFCE8 {
+  rectangle "Capa Anticorrupción (ACL — NestJS)\n<<Orquestador síncrono -> asíncrono>>\n(OptionsTranslator + ResultPoller + ResultTranslator)" as ACL #FEF08A
+  rectangle "Proveedor de Identidad\n(IAM / Keycloak)\nTokens scope: acl | ocr" as IAM #DCFCE7
+}
+
+package "3. Subsistema Modernizado (Microservicio OCR — Fase 1)" as PkgOCR #F0FDF4 {
+  rectangle "API OCR (NestJS)\nPOST /v1/ocr/jobs | GET /v1/ocr/jobs/{id}" as OcrAPI #BBF7D0
+  database "PostgreSQL OCR\n(ocr_job + outbox_message\n+ processed_message)" as OcrDB #DCFCE7
+  storage "Object Storage (MinIO / S3)\n<<Claim Check>>" as S3 #E0F2FE
+  queue "Canal de trabajos OCR\n(RabbitMQ: quorum queue + DLX)\n<<Desacoplamiento asíncrono>>" as RabbitOCR #FDE68A
+  rectangle "Pool de Workers OCR (N réplicas)\n<<Orquestador interno del job>>\n(ProcessJobUseCase + Scribe.js)" as OcrWorker #86EFAC {
+    rectangle "<<aggregate>>\nOcrJob" as JobAgg #4ADE80
+  }
+}
+
+package "4. Indexación desacoplada (Transición Fase 1 -> Fase 2)" as PkgSearch #FAF5FF {
+  queue "Canal de eventos documentales\n(Signal post_save / Bus RabbitMQ)" as IndexChannel #F3E8FF
+  rectangle "Búsqueda\n(Tantivy local en Fase 1 /\nSearch Microservice en Fase 2)" as SearchSvc #E9D5FF
+}
+
+User -down-> LegacyAPI : "(1) POST /api/documents/post_document/\n(sube archivo)"
+LegacyAPI -right-> LegacyFS : "(2) Guarda temporal\nen scratch/"
+LegacyAPI -down-> Redis : "(3) Encola tarea\nconsume_file (202)"
+Redis -down-> CeleryWorker : "(4) Entrega tarea\nal worker"
+
+CeleryWorker -down-> ACL : "(5) [Orquestación] score=20\nPOST /acl/v1/parse (síncrono)"
+ACL -right-> IAM : "(6) Valida scope acl y\nobtiene token scope ocr"
+ACL -down-> S3 : "(7) Sube binario y obtiene\nartifact_ref (Claim Check)"
+ACL -down-> OcrAPI : "(8) [Orquestación] POST /v1/ocr/jobs\n(artifact_ref + opciones)"
+
+OcrAPI -left-> OcrDB : "(9) Transacción: INSERT ocr_job\n(QUEUED) + outbox_message"
+OcrAPI -down-> RabbitOCR : "(10) Relay publica evento\nJobQueued en cola"
+RabbitOCR -down-> OcrWorker : "(11) [Coreografía / Cola]\nConsume job (prefetch 1)"
+
+OcrWorker -up-> S3 : "(12) Lee binario de entrada y\nguarda PDF buscable (result_ref)"
+OcrWorker -up-> OcrDB : "(13) Registra processed_message,\nmarca SUCCEEDED y hace ACK"
+
+ACL .down.> OcrAPI : "(14) [Orquestación] Polling acotado\nGET /v1/ocr/jobs/{id} + /result"
+ACL -up-> CeleryWorker : "(15) Devuelve texto extraído +\nPDF archivado traducidos"
+
+CeleryWorker -left-> LegacyDB : "(16) [Orquestación] Persiste Document,\npermisos y workflows"
+CeleryWorker -up-> LegacyFS : "(17) Guarda original,\narchive.pdf y miniatura"
+OcrWorker -[hidden]down-> IndexChannel
+CeleryWorker -down-> IndexChannel : "(18) [Coreografía] Emite evento\ndocumento guardado"
+IndexChannel -right-> SearchSvc : "(19) [Coreografía] Reacciona e\nindexa texto y metadatos"
+
+legend bottom
+  |= Patrón |= Tramo del flujo |
+  | Orquestación (Legacy) | Pasos (4)-(5) y (16)-(17): consume_file coordina el pipeline documental |
+  | Orquestación (ACL) | Pasos (5)-(8) y (14)-(15): la ACL coordina creación, polling y traducción |
+  | Coreografía / Mensajería | Pasos (10)-(11) y (18)-(19): despacho por cola e indexación por eventos |
+endlegend
+@enduml

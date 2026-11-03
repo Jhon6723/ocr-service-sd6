@@ -1,0 +1,109 @@
+@startuml
+title Subida de documento al sistema Legacy\nDiagrama de secuencia (Orquestación vs. Coreografía)
+autonumber "(0)"
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName sans-serif
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+skinparam maxMessageSize 85
+skinparam wrapWidth 95
+skinparam BoxPadding 4
+skinparam SequenceDividerFontSize 12
+skinparam SequenceGroupFontSize 11
+
+actor "Usuario\n(SPA)" as User
+box "Subsistema Legacy (Paperless-ngx)" #EFF6FF
+  participant "API\nMonolito" as LegacyAPI
+  queue "Redis /\nValkey" as Redis
+  participant "Worker\nCelery" as Celery
+  participant "Plugin\nAclOcr" as Plugin
+  database "DB + FS\nLegacy" as LegacyStore
+end box
+
+box "Frontera" #FEFCE8
+  participant "IAM /\nIdP" as IAM
+  participant "ACL\n(NestJS)" as ACL
+end box
+
+box "Microservicio OCR (Fase 1)" #F0FDF4
+  participant "API\nOCR" as OcrAPI
+  database "Postgres\nOCR" as OcrDB
+  participant "Storage\nS3/MinIO" as S3
+  queue "RabbitMQ\n(Quorum)" as RMQ
+  participant "Worker\nOCR" as Worker
+end box
+
+box "Búsqueda" #FAF5FF
+  participant "Search /\nIndex" as Search
+end box
+
+== 1. Recepción síncrona y encolado en el monolito ==
+User -> LegacyAPI : POST /post_document/\n(archivo + metadatos)
+LegacyAPI -> LegacyStore : Valida permisos y guarda\ntemporal en scratch/
+LegacyAPI -> Redis : Encola consume_file
+LegacyAPI --> User : 202 (task_id WebSocket)
+
+||15||
+== 2. Orquestación del pipeline de ingesta en Worker Celery ==
+Redis -> Celery : Entrega consume_file
+activate Celery
+Celery -> Celery : Preflight, duplicados, ASN y\nelige parser (score=20 > 10)
+Celery -> Plugin : parse(doc_path, mime)
+activate Plugin
+
+||15||
+== 3. Orquestación síncrono -> asíncrono en la ACL ==
+Plugin -> ACL : POST /acl/v1/parse\n(token scope: acl)
+activate ACL
+ACL -> IAM : Valida scope acl y pide\ntoken client_credentials (ocr)
+IAM --> ACL : JWT (scope: ocr)
+ACL -> S3 : PUT binario (Claim Check)
+S3 --> ACL : artifact_ref
+ACL -> OcrAPI : POST /v1/ocr/jobs\n(artifact_ref + opciones)
+activate OcrAPI
+OcrAPI -> OcrDB : Transacción: INSERT ocr_job\n(QUEUED) + outbox_message
+OcrAPI --> ACL : 202 Accepted (job_id)
+deactivate OcrAPI
+
+||15||
+== 4. Coreografía / Cola asíncrona y ejecución en Worker OCR ==
+OcrDB -> RMQ : OutboxRelay publica\nJobQueued(job_id, artifact_ref)
+RMQ -> Worker : Entrega mensaje\n(prefetch 1)
+activate Worker
+Worker -> OcrDB : Verifica processed_message\ny marca PROCESSING
+Worker -> S3 : GET binario (artifact_ref)
+S3 --> Worker : Stream del documento
+Worker -> Worker : Ejecuta ScribeOcrEngine\n(fuera del event loop)
+Worker -> S3 : PUT PDF buscable (result_ref)
+Worker -> OcrDB : Transacción: processed_message\n+ UPDATE SUCCEEDED
+Worker -> RMQ : ACK manual
+deactivate Worker
+
+||15||
+== 5. Polling acotado en la ACL y retorno a ParserProtocol ==
+loop Cada ACL_POLL_INTERVAL_MS hasta ACL_TIMEOUT_MS
+  ACL -> OcrAPI : GET /v1/ocr/jobs/{id}
+  OcrAPI -> OcrDB : SELECT status
+  OcrAPI --> ACL : status: SUCCEEDED
+end
+ACL -> OcrAPI : GET /v1/ocr/jobs/{id}/result
+OcrAPI --> ACL : texto + result_ref
+ACL -> S3 : GET PDF buscable (result_ref)
+ACL --> Plugin : 200 OK (texto + archive PDF\ntraducidos al modelo legado)
+deactivate ACL
+
+Plugin --> Celery : Fin parse(); expone\nget_text() y get_archive_path()
+deactivate Plugin
+
+||15||
+== 6. Cierre de orquestación documental y Coreografía de indexación ==
+Celery -> Plugin : get_thumbnail() y get_date()
+Celery -> LegacyStore : Persiste Document, archivos,\npermisos y workflows
+Celery ->> Search : [Coreografía: signal/evento]\nDocumento listo para indexar
+deactivate Celery
+activate Search
+Search -> Search : Actualiza índice de\nbúsqueda desacoplado
+deactivate Search
+@enduml
