@@ -14,6 +14,7 @@ async function bootstrap() {
   console.log(`  legacy surface: POST /acl/v1/parse (Bearer $ACL_BEARER_TOKEN)`);
   console.log(`  ocr surface:    /v1/ocr/jobs*   (Bearer $OCR_BEARER_TOKEN)`);
   console.log(`  ocr api url:    ${config.ocrApiUrl}`);
+  console.log(`  ocr engine:     ${config.ocrEngine}`);
 }
 
 bootstrap();

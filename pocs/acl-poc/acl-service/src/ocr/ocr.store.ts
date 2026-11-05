@@ -2,12 +2,12 @@ import { Inject, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { PocConfig } from '../config';
 import { POC_CONFIG } from '../config.provider';
+import { OCR_ENGINE, OcrEngine, OcrEngineFailure } from './ocr.engine';
 import {
     CreateJobRequest,
     JobStatus,
     OcrErrorCode,
     OcrJob,
-    OcrJobResult,
 } from './ocr.types';
 
 const SUPPORTED_MIME_TYPES = new Set([
@@ -31,18 +31,17 @@ export class JobRejectedError extends Error {
 }
 
 /**
- * In-memory job store + simulated OCR engine.
- *
- * It does NOT perform OCR: after a configurable delay it produces a canned,
- * deterministic result so the PoC can validate contracts, polling and error
- * translation without a real engine. The real service would persist jobs in
- * PostgreSQL (ADR-0002) and dispatch to workers over RabbitMQ (ADR-0006).
+ * In-memory job store that delegates recognition to the injected OcrEngine
+ * port (ScribeOcrEngine by default, or MockOcrEngine when OCR_ENGINE=mock).
  */
 @Injectable()
 export class OcrStore {
   private readonly jobs = new Map<string, OcrJob>();
 
-  constructor(@Inject(POC_CONFIG) private readonly config: PocConfig) {}
+  constructor(
+    @Inject(POC_CONFIG) private readonly config: PocConfig,
+    @Inject(OCR_ENGINE) private readonly engine: OcrEngine,
+  ) {}
 
   createJob(request: CreateJobRequest): OcrJob {
     if (!SUPPORTED_MIME_TYPES.has(request.mime_type)) {
@@ -92,23 +91,38 @@ export class OcrStore {
   }
 
   private schedule(job: OcrJob): void {
-    const delay =
-      job.options.simulate_delay_ms ?? this.config.ocrMockDelayMs;
     job.status = JobStatus.Processing;
-    setTimeout(() => this.finish(job), delay).unref();
+    setImmediate(() => {
+      void this.runJob(job);
+    });
   }
 
-  private finish(job: OcrJob): void {
-    job.updatedAt = new Date().toISOString();
+  private async runJob(job: OcrJob): Promise<void> {
     const simulatedError = this.resolveSimulatedError(job);
     if (simulatedError) {
+      job.updatedAt = new Date().toISOString();
       job.status = JobStatus.Failed;
       job.errorCode = simulatedError.code;
       job.errorMessage = simulatedError.message;
       return;
     }
-    job.status = JobStatus.Succeeded;
-    job.result = this.mockResult(job);
+
+    try {
+      const result = await this.engine.recognize(job);
+      job.updatedAt = new Date().toISOString();
+      job.status = JobStatus.Succeeded;
+      job.result = result;
+    } catch (err) {
+      job.updatedAt = new Date().toISOString();
+      job.status = JobStatus.Failed;
+      if (err instanceof OcrEngineFailure) {
+        job.errorCode = err.code;
+        job.errorMessage = err.message;
+      } else {
+        job.errorCode = OcrErrorCode.Internal;
+        job.errorMessage = err instanceof Error ? err.message : String(err);
+      }
+    }
   }
 
   private resolveSimulatedError(
@@ -136,31 +150,4 @@ export class OcrStore {
     }
     return null;
   }
-
-  private mockResult(job: OcrJob): OcrJobResult {
-    const text = [
-      `[MOCK OCR] Extracted text for "${job.filename}".`,
-      `Simulated engine output — no real OCR was performed.`,
-      `mime_type=${job.mimeType} mode=${job.options.ocr_mode ?? 'auto'} language=${job.options.language ?? 'spa'}`,
-    ].join('\n');
-    const produceArchive = job.options.produce_archive !== false;
-    const artifacts: OcrJobResult['artifacts'] = [
-      { kind: 'sidecar_text', content_base64: Buffer.from(text).toString('base64') },
-    ];
-    if (produceArchive) {
-      // Minimal valid PDF stub standing in for the searchable archive copy.
-      artifacts.push({
-        kind: 'searchable_pdf',
-        content_base64: Buffer.from(MOCK_ARCHIVE_PDF).toString('base64'),
-      });
-    }
-    return { text, page_count: 2, artifacts, warnings: ['mock result'] };
-  }
 }
-
-const MOCK_ARCHIVE_PDF = `%PDF-1.4
-1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
-2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
-3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]>>endobj
-trailer<</Root 1 0 R>>
-%%EOF`;

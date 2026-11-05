@@ -16,6 +16,7 @@ build/
 # Cachés y artefactos de herramientas
 .jest-cache/
 *.tsbuildinfo
+*.traineddata
 .npm/
 .turbo/
 

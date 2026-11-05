@@ -1,14 +1,14 @@
-# PoC — Capa Anticorrupción (ACL) para la extracción del OCR
+# PoC — Capa Anticorrupción (ACL) y motor Scribe.js para la extracción del OCR
 
-Prueba de concepto correspondiente al Laboratorio E.3, Actividad 2 (spike 4 de `docs/evaluacion-tecnologias-pendientes.md`). El objetivo no es ejecutar OCR real, sino demostrar que la ACL aísla al monolito Paperless-ngx del modelo asíncrono del nuevo servicio de OCR, mantiene el contrato ParserProtocol y permite rollback en caliente mediante el score del parser (patrón Strangler Fig).
+Prueba de concepto correspondiente al Laboratorio E.3 (Actividad 2, spike 4) extendida con el motor real Scribe.js ([ADR-0005](../../docs/adr/0005-scribe-js-motor-ocr.md), spike 1 de `docs/evaluacion-tecnologias-pendientes.md`). Demuestra que la ACL aísla al monolito Paperless-ngx del modelo asíncrono del nuevo servicio de OCR, ejecuta reconocimiento real y generación de PDF buscable fuera del event loop principal detrás del puerto OcrEngine, mantiene el contrato ParserProtocol y permite rollback en caliente mediante el score del parser (patrón Strangler Fig).
 
 ## Estructura
 
 - `acl-service/` — aplicación NestJS que expone dos superficies separadas por alcance de token:
   - `src/acl/` — superficie orientada al legado (POST /acl/v1/parse, síncrona). Traduce la petición al modelo de jobs, hace polling acotado y mapea códigos de error.
-  - `src/ocr/` — superficie del modelo nuevo (POST /v1/ocr/jobs, GET /v1/ocr/jobs/:id, GET /v1/ocr/jobs/:id/result) con un almacén en memoria y motor simulado. La ACL la consume por HTTP real.
+  - `src/ocr/` — superficie del modelo nuevo (POST /v1/ocr/jobs, GET /v1/ocr/jobs/:id, GET /v1/ocr/jobs/:id/result) con almacén en memoria y el puerto OcrEngine (`src/ocr/ocr.engine.ts`) implementado por ScribeOcrEngine (`src/ocr/scribe-runner.mjs`, proceso hijo Node ESM con scribe.js-ocr 0.16.1) y MockOcrEngine. La ACL la consume por HTTP real.
   - `src/auth/scope.guard.ts` — guard que exige un bearer token distinto por superficie (simulación de client credentials).
-  - `test/acl.e2e-spec.ts` — pruebas extremo a extremo sobre HTTP real.
+  - `test/acl.e2e-spec.ts` y `test/scribe.e2e-spec.ts` — pruebas extremo a extremo sobre HTTP real (9 de contrato/errores/timeout y 2 de OCR real con Scribe.js).
 - `paperless-plugin/` — paquete Python instalable que registra la clase AclOcrParser en el entry point paperless_ngx.parsers:
   - `src/paperless_acl_parser/parser.py` — implementación delgada de ParserProtocol; delega parse() en un único POST a la ACL.
   - `src/paperless_acl_parser/config.py` — configuración por variables de entorno y palanca de rollback por score.
@@ -96,9 +96,10 @@ Servicio ACL (`acl-service/src/config.ts`):
 | ACL_BEARER_TOKEN | poc-acl-token | Token exigido en POST /acl/v1/parse |
 | OCR_BEARER_TOKEN | poc-ocr-token | Token exigido en /v1/ocr/jobs* |
 | OCR_API_URL | http://127.0.0.1:3010 | URL base del servicio OCR que consume la ACL |
+| OCR_ENGINE | scribe | Motor activo detrás del puerto OcrEngine: scribe (real con scribe.js-ocr) o mock |
 | ACL_POLL_INTERVAL_MS | 250 | Intervalo entre consultas de estado |
-| ACL_TIMEOUT_MS | 15000 | Tiempo máximo de espera antes de devolver OCR_TIMEOUT |
-| OCR_MOCK_DELAY_MS | 800 | Duración simulada del procesamiento OCR |
+| ACL_TIMEOUT_MS | 60000 | Tiempo máximo de espera antes de devolver OCR_TIMEOUT |
+| OCR_MOCK_DELAY_MS | 800 | Duración simulada del procesamiento cuando OCR_ENGINE=mock |
 
 Plugin del monolito (`paperless-plugin/src/paperless_acl_parser/config.py`):
 

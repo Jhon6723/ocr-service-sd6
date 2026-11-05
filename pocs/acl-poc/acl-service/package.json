@@ -4,7 +4,7 @@
   "private": true,
   "description": "PoC: anti-corruption layer stub + mock OCR service for the Paperless-ngx extraction",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && cp src/ocr/scribe-runner.mjs dist/ocr/scribe-runner.mjs",
     "start": "node dist/main.js",
     "test": "jest --runInBand"
   },
@@ -13,7 +13,8 @@
     "@nestjs/core": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.2"
+    "rxjs": "^7.8.2",
+    "scribe.js-ocr": "0.16.1"
   },
   "devDependencies": {
     "@types/express": "^5.0.0",

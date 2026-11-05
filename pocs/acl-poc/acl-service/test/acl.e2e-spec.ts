@@ -44,6 +44,7 @@ beforeAll(async () => {
   process.env.ACL_BEARER_TOKEN = ACL_TOKEN;
   process.env.OCR_BEARER_TOKEN = OCR_TOKEN;
   process.env.OCR_API_URL = BASE;
+  process.env.OCR_ENGINE = 'mock';
   process.env.OCR_MOCK_DELAY_MS = '50';
   process.env.ACL_TIMEOUT_MS = '600';
   process.env.ACL_POLL_INTERVAL_MS = '50';
