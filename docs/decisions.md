@@ -15,6 +15,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 | [ADR-0005](adr/0005-scribe-js-motor-ocr.md) | Scribe.js como motor de OCR del servicio | Aceptado | 2026-10-13 |
 | [ADR-0006](adr/0006-rabbitmq.md) | RabbitMQ como broker de mensajería del servicio de OCR | Aceptado | 2026-10-13 |
 | [ADR-0008](adr/0008-circuit-breaker-acl.md) | Circuit breaker en las llamadas remotas salientes de la ACL | Propuesto | 2026-10-25 |
+| [ADR-0009](adr/0009-object-storage-s3.md) | Object storage S3-compatible para binarios y artefactos del servicio de OCR | Propuesto | 2026-11-03 |
 
 ## Contexto
 
@@ -34,7 +35,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 - Estrategia de mitigación de errores (reintentos, DLQ, idempotencia, outbox, circuit breaker). El circuit breaker en la ACL quedó propuesto en [ADR-0008](adr/0008-circuit-breaker-acl.md); el resto de la estrategia sigue abierto.
 - Despliegue de la capa anticorrupción: servicio separado con plugin parser delgado en el monolito (recomendación candidata) o plugin completo dentro del monolito.
 - IdP (Keycloak u otro) y mapeo de identidades/permisos con el legado.
-- Proveedor de object storage para binarios y artefactos.
+- Proveedor de object storage para binarios y artefactos. Propuesta registrada en [ADR-0009](adr/0009-object-storage-s3.md) (MinIO en desarrollo, S3 gestionado en despliegue, acceso por puerto ArtifactStorage), pendiente de revisión del equipo.
 - Contratos exactos de la API y esquema de persistencia del servicio. Propuesta de diseño C3 de la Fase 1 (estructura hexagonal ligera en ACL y servicio OCR, esquema de OcrJob con estados PENDING y DEAD_LETTERED, outbox sin inbox, DTOs propios del contrato OCR en la ACL) en [`arquitectura-c3-fase1.md`](./arquitectura-c3-fase1.md), pendiente de revisión del equipo.
 - Patrones de comunicación entre el subsistema legado y el modernizado (análisis de orquestación vs. coreografía y diagramas de interacción para subida al Legacy y subida al Modern, Laboratorio E.5) documentados en [`orquestacion-coreografia-flujos.md`](./orquestacion-coreografia-flujos.md).
 - Frecuencia de las ceremonias Scrumban, límites de WIP y herramienta del tablero.
