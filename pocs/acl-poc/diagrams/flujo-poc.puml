@@ -1,0 +1,73 @@
+@startuml
+title PoC: flujo de un documento — Paperless → Plugin → ACL → OCR → Scribe.js
+autonumber "(0)"
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName sans-serif
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+skinparam maxMessageSize 90
+skinparam wrapWidth 100
+skinparam BoxPadding 4
+
+actor "Usuario" as User
+box "Paperless-ngx (monolito legacy)" #EFF6FF
+  participant "UI / API\nDjango" as API
+  participant "Celery worker\nconsume_file" as Celery
+  participant "AclOcrParser\n(plugin thin, Python)" as Plugin
+end box
+box "Servicio NestJS (ACL + OCR, mismo proceso)" #FEFCE8
+  participant "ACL\nPOST /acl/v1/parse" as ACL
+  participant "OCR API\nPOST /v1/ocr/jobs" as OcrApi
+  participant "OcrStore\n(jobs en memoria)" as Store
+  participant "ScribeOcrEngine\n(puerto OcrEngine)" as Engine
+end box
+box "Proceso hijo (Node ESM)" #F0FDF4
+  participant "scribe-runner.mjs" as Runner
+  participant "Scribe.js\n(Tesseract WASM)" as Scribe
+end box
+
+User -> API : sube PDF (POST /documents)
+API -> API : guarda archivo + encola tarea
+API --> User : 202 (documento en cola)
+
+Celery -> Celery : toma la tarea consume_file
+Celery -> Plugin : score(mime_type)\n(built-in=10, plugin=20 → gana)
+
+Plugin -> ACL : POST /acl/v1/parse\n{filename, mime_type,\ndocument_base64, options}
+activate ACL
+ACL -> OcrApi : POST /v1/ocr/jobs\n{content_base64, options}
+OcrApi -> Store : createJob()\n202 {job_id}
+Store -> Engine : engine.recognize(job)\n(turno único, cola serial)
+Engine -> Engine : escribe input.pdf\nen tmpdir efímero
+Engine -> Runner : node scribe-runner.mjs\n<in, meta.json, archive.pdf,\n mode, langs, archive>
+activate Runner
+Runner -> Scribe : openDocument + recognize(langs)
+Scribe --> Runner : texto + page_count\n+ PDF buscable
+Runner --> Engine : escribe result.json\ny archive.pdf (exit 0)
+deactivate Runner
+Engine --> Store : OcrJobResult\njob → SUCCEEDED
+
+loop polling hasta SUCCEEDED/FAILED\no deadline (ACL_TIMEOUT_MS)
+  ACL -> OcrApi : GET /v1/ocr/jobs/{id}
+  OcrApi --> ACL : {status: PROCESSING…SUCCEEDED}
+end
+
+ACL -> OcrApi : GET /v1/ocr/jobs/{id}/result
+OcrApi --> ACL : {text, page_count,\nartifacts[searchable_pdf]}
+ACL --> Plugin : 200 {job_id, text,\narchive_base64, page_count}
+deactivate ACL
+
+Plugin -> Plugin : guarda archive.pdf\ny texto en su estado
+Plugin --> Celery : parse() retorna\n(text, archive, page_count)
+Celery -> API : crea Document +\nthumbnail + indexa
+API --> User : documento visible\ncon texto OCR
+
+note right of Plugin #FFFFE0
+  **Rollback (Strangler Fig)**
+  PAPERLESS_ACL_SCORE=0 o sin
+  PAPERLESS_ACL_URL → score()=None
+  → gana el parser built-in
+end note
+@enduml
