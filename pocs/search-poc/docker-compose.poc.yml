@@ -1,0 +1,31 @@
+# Laboratorio E.6 — PoC de Base de Datos por Servicio para Búsqueda (Elasticsearch vs. MongoDB)
+# Uso:
+#   docker compose -f docker-compose.poc.yml up -d
+services:
+  elasticsearch:
+    image: elasticsearch:8.15.0
+    container_name: sd6-search-poc-es
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - xpack.security.http.ssl.enabled=false
+      - cluster.routing.allocation.disk.threshold_enabled=false
+      - "ES_JAVA_OPTS=-Xms512m -Xmx512m"
+    ports:
+      - "9200:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsSL http://localhost:9200/_cluster/health | grep -q '\"status\":\"\\(green\\|yellow\\)\"'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mongodb:
+    image: mongo:7.0
+    container_name: sd6-search-poc-mongo
+    ports:
+      - "27018:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
