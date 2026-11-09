@@ -1,5 +1,5 @@
 @startuml
-title Subida de documento al sistema Modernizado (Fase 2)\nVista vertical de componentes y canales (estilo Saga)
+title Subida de documento al sistema Modernizado (Fase 2 — Sin UI nueva)\nVista vertical de componentes y canales (estilo Saga)
 top to bottom direction
 skinparam backgroundColor #FFFFFF
 skinparam defaultFontName sans-serif
@@ -14,66 +14,74 @@ skinparam rectangle {
   FontColor #0F172A
 }
 
-actor "Usuario final\n(SPA Fancy UI/UX)" as User #E2E8F0
+actor "Usuario final\n(SPA Paperless-ngx existente)" as User #E2E8F0
 
-package "1. Borde e Identidad" as PkgEdge #FEFCE8 {
-  rectangle "API Gateway\n(Kong / NGINX)\n<<Enrutamiento y Auth de borde>>" as Gateway #FEF08A
-  rectangle "Proveedor de Identidad\n(IAM / Keycloak)\nOIDC + Client Credentials" as IAM #DCFCE7
+package "1. Subsistema Legacy — Ingesta y Gestión Documental (Paperless-ngx)" as PkgLegacy #EFF6FF {
+  rectangle "API Monolito\n(PostDocumentView)" as LegacyAPI #DBEAFE
+  storage "Filesystem Legacy\n(media/ y scratch/)" as LegacyFS #E0E7FF
+  queue "Broker Legacy\n(Redis / Valkey)\ncanal: consume_file" as Redis #FEF3C7
+  rectangle "Worker Celery + Plugin Delgado\n<<Orquestador de ingesta>>\n(consume_file + AclOcrParser)" as CeleryWorker #BFDBFE {
+    rectangle "<<aggregate>>\nDocument" as DocAgg #93C5FD
+  }
+  database "Base de datos Legacy\n(PostgreSQL)" as LegacyDB #E0E7FF
 }
 
-package "2. Microservicio OCR (Orquestación local del trabajo)" as PkgOCR #F0FDF4 {
-  rectangle "API Microservicio OCR\n(NestJS) — POST /v1/ocr/jobs" as OcrAPI #BBF7D0
+package "2. Frontera e Identidad (ACL + IAM)" as PkgACL #FEFCE8 {
+  rectangle "Capa Anticorrupción (ACL — NestJS)\n<<Orquestador síncrono -> asíncrono>>\n(OptionsTranslator + ResultPoller + ResultTranslator)" as ACL #FEF08A
+  rectangle "Proveedor de Identidad\n(IAM / Keycloak)\nClient Credentials (scopes: acl | ocr)" as IAM #DCFCE7
+}
+
+package "3. Microservicio OCR (Orquestación local del trabajo)" as PkgOCR #F0FDF4 {
+  rectangle "API Microservicio OCR (NestJS)\nPOST /v1/ocr/jobs | GET /v1/ocr/jobs/{id}" as OcrAPI #BBF7D0
   storage "Object Storage (MinIO / S3)\n<<Claim Check>>" as S3 #E0F2FE
-  database "Base de datos OCR\n(PostgreSQL: ocr_job + outbox)" as OcrDB #DCFCE7
+  database "Base de datos OCR\n(PostgreSQL: ocr_job + outbox_message\n+ processed_message)" as OcrDB #DCFCE7
   queue "Canal de comandos OCR\n(RabbitMQ: ocr.jobs.queue)" as JobQueue #FDE68A
   rectangle "Pool de Workers OCR\n(NestJS + Scribe.js)\n<<Orquestador local de OcrJob>>" as OcrWorker #86EFAC {
     rectangle "<<aggregate>>\nOcrJob" as JobAgg #4ADE80
   }
 }
 
-package "3. Bus de Eventos (Coreografía Pub/Sub)" as PkgBus #FFFBEB {
+package "4. Bus de Eventos (Coreografía Pub/Sub)" as PkgBus #FFFBEB {
   queue "Canal de eventos de dominio\n(RabbitMQ Exchange Pub/Sub: ocr.events)\n<<Coreografía de eventos>>" as EventBus #FDBA74
 }
 
-package "4A. Microservicio de Búsqueda (Suscriptor A)" as PkgSearch #FAF5FF {
+package "5. Microservicio de Búsqueda (Suscriptor Coreografiado)" as PkgSearch #FAF5FF {
   rectangle "Pool Microservicio de Búsqueda\n(Search Service)\n<<Consumidor coreografiado>>" as SearchService #DDD6FE {
     rectangle "<<aggregate>>\nSearchDocument" as SearchAgg #C4B5FD
   }
   database "Almacén e Índice Search\n(Motor de búsqueda propio)" as SearchDB #EDE9FE
 }
 
-package "4B. Frontera y Subsistema Legacy (Suscriptor B)" as PkgLegacy #EFF6FF {
-  rectangle "Capa Anticorrupción (ACL — NestJS)\n<<Consumidor y traductor Modern -> Legacy>>" as ACL #FED7AA
-  rectangle "Old Sub-system (Monolito Paperless-ngx)\nGestión documental, permisos y workflows" as LegacySys #BFDBFE {
-    rectangle "<<aggregate>>\nDocument" as DocAgg #93C5FD
-  }
-  database "Base de datos Legacy\n(PostgreSQL)" as LegacyDB #DBEAFE
-}
+User -down-> LegacyAPI : "(1) POST /api/documents/post_document/\n(sube archivo desde SPA actual)"
+LegacyAPI -right-> LegacyFS : "(2) Guarda temporal\nen scratch/"
+LegacyAPI -down-> Redis : "(3) Encola tarea\nconsume_file (202)"
+Redis -down-> CeleryWorker : "(4) Entrega tarea\nal worker"
 
-User -right-> IAM : "(1) Autentica usuario\n(OIDC + PKCE)"
-User -down-> Gateway : "(2) POST /v1/ocr/jobs\n(sube documento + JWT)"
-Gateway -right-> IAM : "(3) Valida firma y\nclaims (JWKS)"
-Gateway -down-> OcrAPI : "(4) [Orquestación de borde]\nEnruta carga al servicio OCR"
+CeleryWorker -down-> ACL : "(5) [Orquestación] score=20\nPOST /acl/v1/parse (síncrono)"
+ACL -right-> IAM : "(6) Valida scope acl y\nobtiene token scope ocr"
+ACL -down-> S3 : "(7) Sube binario y obtiene\nartifact_ref (Claim Check)"
+ACL -down-> OcrAPI : "(8) [Orquestación] POST /v1/ocr/jobs\n(artifact_ref + opciones + external_reference)"
 
-OcrAPI -left-> S3 : "(5) Guarda binario original\n(artifact_ref)"
-OcrAPI -right-> OcrDB : "(6) Transacción: INSERT OcrJob\n(QUEUED) + outbox_message"
-OcrAPI -down-> JobQueue : "(7) Relay publica comando\nJobQueued en cola"
-JobQueue -down-> OcrWorker : "(8) Worker consume (prefetch 1),\nejecuta Scribe.js y guarda PDF en S3"
+OcrAPI -right-> OcrDB : "(9) Transacción: INSERT ocr_job\n(QUEUED) + outbox_message"
+OcrAPI -down-> JobQueue : "(10) Relay publica comando\nJobQueued en cola"
+JobQueue -down-> OcrWorker : "(11) [Coreografía / Cola]\nWorker consume (prefetch 1)"
 
-OcrWorker -down-> EventBus : "(9) [Coreografía] Publica evento\nOcrCompleted (job_id, texto, result_ref)"
+OcrWorker -up-> S3 : "(12) Lee binario de entrada y\nguarda PDF buscable (result_ref)"
+OcrWorker -up-> OcrDB : "(13) Transacción: processed_message +\nSUCCEEDED + outbox OcrCompleted y ACK"
 
-EventBus -down-> SearchService : "(10a) [Coreografía] Suscriptor Search\nconsume evento OcrCompleted"
-SearchService -down-> SearchDB : "(11a) Indexa texto y metadatos\nen su propio almacén"
+ACL .down.> OcrAPI : "(14a) [Orquestación] Polling acotado\nGET /v1/ocr/jobs/{id} + /result"
+ACL -up-> CeleryWorker : "(15a) Devuelve texto extraído +\nPDF archivado traducidos"
+CeleryWorker -left-> LegacyDB : "(16a) [Orquestación] Persiste Document,\npermisos y workflows"
+CeleryWorker -up-> LegacyFS : "(17a) Guarda original,\narchive.pdf y miniatura"
 
-EventBus -down-> ACL : "(10b) [Coreografía] Suscriptor ACL\nconsume evento OcrCompleted"
-ACL -up-> IAM : "(11b) Obtiene token\nhacia Legacy"
-ACL -down-> LegacySys : "(12b) [Orquestación en ACL]\nTraduce al modelo legado y sincroniza"
-LegacySys -down-> LegacyDB : "(13b) Persiste Document, aplica\npermisos y workflows legados"
+OcrWorker -down-> EventBus : "(14b) [Coreografía] OutboxRelay publica\nOcrCompleted (job_id, external_reference, texto, result_ref)"
+EventBus -down-> SearchService : "(15b) [Coreografía] Suscriptor Search\nconsume evento OcrCompleted"
+SearchService -down-> SearchDB : "(16b) Indexa texto y metadatos\nen su propio almacén (consistencia eventual)"
 
 legend bottom
   |= Patrón |= Tramo del flujo |
-  | Orquestación local | Pasos (4)-(8): API OCR y Worker OCR gestionan el ciclo interno del agregado OcrJob |
-  | Coreografía por eventos | Pasos (9), (10a)-(11a) y (10b): OCR emite OcrCompleted sin conocer a Search ni a la ACL |
-  | Traducción hacia Legacy | Pasos (11b)-(13b): la ACL traduce el evento moderno al contrato del monolito sin contaminar a OCR |
+  | Orquestación (Legacy + ACL) | Pasos (4)-(8) y (14a)-(17a): Celery, el plugin delgado y la ACL coordinan la ingesta síncrona |
+  | Orquestación local (OCR) | Pasos (9) y (11)-(13): API OCR y Worker OCR gestionan el ciclo transaccional del agregado OcrJob |
+  | Coreografía por eventos | Pasos (10)-(11) y (14b)-(16b): despacho por cola y emisión de OcrCompleted hacia Search sin acoplar a OCR |
 endlegend
 @enduml

@@ -1,5 +1,5 @@
 @startuml
-title Subida de documento al sistema Modernizado (Fase 2)\nDiagrama de secuencia (Orquestación vs. Coreografía)
+title Subida de documento al sistema Modernizado (Fase 2 — Sin UI nueva)\nDiagrama de secuencia (Orquestación vs. Coreografía)
 autonumber "(0)"
 skinparam backgroundColor #FFFFFF
 skinparam defaultFontName sans-serif
@@ -13,11 +13,18 @@ skinparam BoxPadding 4
 skinparam SequenceDividerFontSize 12
 skinparam SequenceGroupFontSize 11
 
-actor "Usuario" as User
-box "Cliente y Borde" #FEFCE8
-  participant "SPA\n(UI/UX)" as SPA
-  participant "IAM /\nIdP" as IAM
-  participant "API\nGateway" as GW
+actor "Usuario\n(SPA actual)" as User
+box "Subsistema Legacy (Paperless-ngx)" #EFF6FF
+  participant "API\nMonolito" as LegacyAPI
+  queue "Redis /\nValkey" as Redis
+  participant "Worker\nCelery" as Celery
+  participant "Plugin\nAclOcr" as Plugin
+  database "DB + FS\nLegacy" as LegacyStore
+end box
+
+box "Frontera e Identidad" #FEFCE8
+  participant "IAM /\nKeycloak" as IAM
+  participant "ACL\n(NestJS)" as ACL
 end box
 
 box "Microservicio OCR (Fase 1 + 2)" #F0FDF4
@@ -36,35 +43,33 @@ box "Búsqueda (Fase 2)" #FAF5FF
   database "Search\nDB/Index" as SearchDB
 end box
 
-box "Integración Legacy" #EFF6FF
-  participant "ACL\n(NestJS)" as ACL
-  participant "Monolito\nLegacy" as Legacy
-  database "DB\nLegacy" as LegacyDB
-end box
+== 1. Recepción en Paperless-ngx (SPA existente) y Orquestación en Celery ==
+User -> LegacyAPI : POST /post_document/\n(archivo + metadatos)
+LegacyAPI -> LegacyStore : Valida permisos y guarda\ntemporal en scratch/
+LegacyAPI -> Redis : Encola consume_file
+LegacyAPI --> User : 202 (task_id WebSocket)
+Redis -> Celery : Entrega consume_file
+activate Celery
+Celery -> Celery : Preflight, duplicados, ASN y\nelige parser (score=20 > 10)
+Celery -> Plugin : parse(doc_path, mime)
+activate Plugin
 
-== 1. Autenticación y Orquestación de borde en API Gateway ==
-User -> SPA : Selecciona documento\ny opciones
-SPA -> IAM : Login OIDC (PKCE)
-IAM --> SPA : Access Token (JWT)
-SPA -> GW : POST /v1/ocr/jobs\n(archivo + Bearer JWT)
-activate GW
-GW -> IAM : Valida firma JWT (JWKS)
-IAM --> GW : Token válido (sub, scopes)
-GW -> OcrAPI : Reenvía POST /v1/ocr/jobs\n(identidad + correlation_id)
+||15||
+== 2. Orquestación síncrono -> asíncrono en la ACL ==
+Plugin -> ACL : POST /acl/v1/parse\n(token scope: acl)
+activate ACL
+ACL -> IAM : Valida scope acl y pide\ntoken client_credentials (ocr)
+IAM --> ACL : JWT (scope: ocr)
+ACL -> S3 : PUT binario (Claim Check)
+S3 --> ACL : artifact_ref
+ACL -> OcrAPI : POST /v1/ocr/jobs\n(artifact_ref + opciones + external_reference)
 activate OcrAPI
-
-||15||
-== 2. Orquestación local de recepción en API OCR ==
-OcrAPI -> S3 : Sube binario (Claim Check)
-S3 --> OcrAPI : artifact_ref
 OcrAPI -> OcrDB : Transacción: INSERT ocr_job\n(QUEUED) + outbox_message
-OcrAPI --> GW : 202 Accepted (job_id)
+OcrAPI --> ACL : 202 Accepted (job_id)
 deactivate OcrAPI
-GW --> SPA : 202 Accepted (job_id)
-deactivate GW
 
 ||15||
-== 3. Procesamiento asíncrono en Worker OCR y emisión de evento ==
+== 3. Procesamiento asíncrono en Worker OCR y emisión de evento OcrCompleted ==
 OcrDB -> RMQ : OutboxRelay publica\nJobQueued en cola ocr.jobs
 RMQ -> Worker : Entrega trabajo\n(prefetch 1)
 activate Worker
@@ -79,35 +84,29 @@ deactivate Worker
 OcrDB ->> RMQ : OutboxRelay publica evento\nOcrCompleted en exchange Pub/Sub
 
 ||15||
-== 4. Coreografía: reacción paralela de los servicios suscritos ==
-par Rama A — Indexación autónoma en Microservicio de Búsqueda
+== 4. Retorno orquestado al Legacy y Coreografía paralela hacia Búsqueda ==
+par Rama A — Cierre de orquestación en ACL y persistencia en Paperless-ngx
+  loop Cada ACL_POLL_INTERVAL_MS hasta ACL_TIMEOUT_MS
+    ACL -> OcrAPI : GET /v1/ocr/jobs/{id}
+    OcrAPI -> OcrDB : SELECT status
+    OcrAPI --> ACL : status: SUCCEEDED
+  end
+  ACL -> OcrAPI : GET /v1/ocr/jobs/{id}/result
+  OcrAPI --> ACL : texto + result_ref
+  ACL -> S3 : GET PDF buscable (result_ref)
+  ACL --> Plugin : 200 OK (texto + archive PDF\ntraducidos al modelo legado)
+  deactivate ACL
+  Plugin --> Celery : Fin parse(); expone\nget_text() y get_archive_path()
+  deactivate Plugin
+  Celery -> Plugin : get_thumbnail() y get_date()
+  Celery -> LegacyStore : Persiste Document, archivos,\npermisos y workflows
+  deactivate Celery
+else Rama B — Coreografía: Indexación autónoma en Microservicio de Búsqueda
   RMQ ->> Search : Consume OcrCompleted\n(cola search.indexing)
   activate Search
-  Search -> Search : Verifica idempotencia y\narman SearchDocument
-  Search -> SearchDB : Actualiza índice propio
+  Search -> Search : Verifica idempotencia y\narma SearchDocument
+  Search -> SearchDB : Actualiza índice propio\n(consistencia eventual)
   Search -> RMQ : ACK evento
   deactivate Search
-else Rama B — Sincronización hacia el Subsistema Legacy vía ACL
-  RMQ ->> ACL : Consume OcrCompleted\n(cola acl.legacy-sync)
-  activate ACL
-  ACL -> IAM : Pide token hacia Legacy
-  IAM --> ACL : Credencial autorizada
-  ACL -> S3 : Descarga PDF (result_ref)
-  ACL -> ACL : Traduce evento moderno\nal contrato del monolito
-  ACL -> Legacy : Registra / actualiza\ndocumento por API Legacy
-  activate Legacy
-  Legacy -> LegacyDB : Persiste Document, permisos\ny ejecuta workflows
-  Legacy --> ACL : 200 / 201 OK
-  deactivate Legacy
-  ACL -> RMQ : ACK evento
-  deactivate ACL
 end
-
-||15||
-== 5. Consulta posterior del usuario por el API Gateway ==
-SPA -> GW : GET /v1/search?q=termino
-GW -> Search : Enruta consulta a Search
-Search -> SearchDB : Consulta índice propio
-Search --> GW : Resultados paginados
-GW --> SPA : 200 OK (documento indexado)
 @enduml
