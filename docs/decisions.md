@@ -16,6 +16,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 | [ADR-0006](adr/0006-rabbitmq.md) | RabbitMQ como broker de mensajería del servicio de OCR | Aceptado | 2026-10-13 |
 | [ADR-0008](adr/0008-circuit-breaker-acl.md) | Circuit breaker en las llamadas remotas salientes de la ACL | Propuesto | 2026-10-25 |
 | [ADR-0009](adr/0009-object-storage-s3.md) | Object storage S3-compatible para binarios y artefactos del servicio de OCR | Propuesto | 2026-11-03 |
+| [ADR-0010](adr/0010-elasticsearch-motor-busqueda.md) | Elasticsearch como motor de base de datos del Microservicio de Búsqueda | Aceptado | 2026-11-08 |
 
 ## Contexto
 
