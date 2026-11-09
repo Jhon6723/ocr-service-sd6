@@ -1,0 +1,497 @@
+openapi: 3.0.3
+info:
+  title: Paperless-ngx Modernized Search Service API
+  version: 1.0.0
+  description: >
+    Especificación API-first preliminar del Microservicio de Búsqueda (Fase 2 — Laboratorio E.6).
+    Expone consultas de texto completo (BM25 en español), búsqueda semántica vectorial (kNN coseno),
+    búsqueda híbrida, resaltado de fragmentos (highlighting), autocompletado (/v1/suggest) e ingesta
+    idempotente de eventos de dominio OcrCompleted bajo el patrón Database per Service (Elasticsearch 8).
+servers:
+  - url: http://localhost:3020
+    description: Entorno local de la PoC (Laboratorio E.6)
+  - url: http://localhost:8000/search-api
+    description: Ruta a través de Kong API Gateway (Fase 2)
+
+tags:
+  - name: Search
+    description: Consultas documentales full-text, semánticas e híbridas con filtros y paginación
+  - name: Suggest
+    description: Autocompletado y sugerencias rápidas por prefijo
+  - name: Events
+    description: Endpoint administrativo / suscriptor idempotente del evento OcrCompleted
+  - name: Health
+    description: Comprobaciones de estado (liveness y readiness del índice)
+
+security:
+  - bearerAuth: []
+
+paths:
+  /v1/search:
+    get:
+      tags:
+        - Search
+      summary: Buscar documentos por texto completo, similitud semántica o modo híbrido
+      description: >
+        Ejecuta una consulta sobre el índice propio del Microservicio de Búsqueda.
+        Permite combinar búsqueda léxica (BM25 con analizador español y tolerancia a errores),
+        búsqueda semántica por vectores (kNN HNSW) o modo híbrido, aplicando filtros facetados
+        por tipo documental, corresponsal, etiqueta y rango de fechas, con paginación y resaltado.
+      operationId: searchDocuments
+      parameters:
+        - name: q
+          in: query
+          required: false
+          description: Texto o consulta conceptual a buscar en título y contenido OCR.
+          schema:
+            type: string
+            example: incumplimiento penalidad canon
+        - name: mode
+          in: query
+          required: false
+          description: >
+             Estrategia de recuperación:
+             - fulltext: búsqueda léxica BM25 sobre índice invertido en español.
+             - semantic: búsqueda vectorial kNN por similitud coseno sobre embeddings.
+             - hybrid: combinación ponderada de puntaje BM25 y similitud vectorial kNN.
+          schema:
+            type: string
+            enum: [fulltext, semantic, hybrid]
+            default: fulltext
+        - name: document_type
+          in: query
+          required: false
+          description: Filtro exacto por tipo documental.
+          schema:
+            type: string
+            enum: [factura, contrato, informe, recibo, poliza]
+        - name: correspondent
+          in: query
+          required: false
+          description: Filtro exacto por nombre del emisor o corresponsal del documento.
+          schema:
+            type: string
+            example: Inmobiliaria Andina SAS
+        - name: tag
+          in: query
+          required: false
+          description: Filtro por etiqueta asociada al documento.
+          schema:
+            type: string
+            example: legal
+        - name: date_from
+          in: query
+          required: false
+          description: Fecha inicial de creación del documento (ISO 8601).
+          schema:
+            type: string
+            format: date-time
+            example: "2026-04-01T00:00:00.000Z"
+        - name: date_to
+          in: query
+          required: false
+          description: Fecha final de creación del documento (ISO 8601).
+          schema:
+            type: string
+            format: date-time
+            example: "2026-10-31T23:59:59.000Z"
+        - name: page
+          in: query
+          required: false
+          description: Número de página (1-based).
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          required: false
+          description: Cantidad de documentos por página (máximo 50).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 10
+        - name: engine
+          in: query
+          required: false
+          description: Motor evaluado en la PoC (por defecto elasticsearch).
+          schema:
+            type: string
+            enum: [elasticsearch, mongodb]
+            default: elasticsearch
+      responses:
+        "200":
+          description: Resultados paginados de la búsqueda con fragmentos resaltados.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResponse"
+        "400":
+          description: Parámetros de consulta inválidos (por ejemplo mode desconocido).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Token JWT ausente, expirado o inválido.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/suggest:
+    get:
+      tags:
+        - Suggest
+      summary: Obtener sugerencias de autocompletado por prefijo
+      description: >
+        Devuelve sugerencias rápidas de títulos y términos documentales utilizando el
+        completion suggester (FST en memoria) de Elasticsearch con tolerancia a errores tipográficos.
+      operationId: suggestDocuments
+      parameters:
+        - name: prefix
+          in: query
+          required: true
+          description: Prefijo de texto escrito por el usuario (mínimo 2 caracteres).
+          schema:
+            type: string
+            minLength: 2
+            example: Poliza colectiva
+        - name: limit
+          in: query
+          required: false
+          description: Número máximo de sugerencias a devolver (1 a 20).
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 5
+        - name: engine
+          in: query
+          required: false
+          description: Motor evaluado en la PoC (por defecto elasticsearch).
+          schema:
+            type: string
+            enum: [elasticsearch, mongodb]
+            default: elasticsearch
+      responses:
+        "200":
+          description: Lista de sugerencias ordenadas por puntaje.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SuggestResponse"
+        "400":
+          description: Prefijo vacío o menor a 2 caracteres.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: Token JWT ausente, expirado o inválido.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/events/ocr-completed:
+    post:
+      tags:
+        - Events
+      summary: Ingerir de forma idempotente un evento OcrCompleted
+      description: >
+        Simula o ejecuta por vía HTTP la misma proyección idempotente que realiza el consumidor AMQP
+        al recibir el evento de dominio OcrCompleted desde el exchange Pub/Sub ocr.events de RabbitMQ.
+        Usa external_reference (document_id) como clave primaria del documento en el índice para
+        garantizar que reentregas at-least-once sobrescriban sin duplicar registros.
+      operationId: ingestOcrCompletedEvent
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OcrCompletedEvent"
+      responses:
+        "202":
+          description: Evento procesado e indexado de forma idempotente.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, document_id, event_id]
+                properties:
+                  status:
+                    type: string
+                    example: INDEXED
+                  document_id:
+                    type: string
+                    example: doc-001
+                  event_id:
+                    type: string
+                    example: evt-ocr-completed-001
+        "400":
+          description: Payload del evento incompleto.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "401":
+          description: No autorizado.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /v1/health:
+    get:
+      tags:
+        - Health
+      summary: Estado de conectividad y conteo de documentos indexados
+      security: []
+      operationId: getHealth
+      responses:
+        "200":
+          description: Estado del servicio y de los motores de búsqueda subyacentes.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        Token JWT emitido por el proveedor de identidad (Keycloak). El servicio valida firma (JWKS),
+        expiración (exp), issuer (iss) y alcance requerido para consultas o indexación.
+
+  schemas:
+    SearchHitItem:
+      type: object
+      required:
+        - document_id
+        - job_id
+        - title
+        - correspondent
+        - document_type
+        - tags
+        - page_count
+        - created_at
+        - score
+        - highlights
+      properties:
+        document_id:
+          type: string
+          example: doc-002
+        job_id:
+          type: string
+          format: uuid
+          example: "00000000-0000-4000-8000-000000000002"
+        title:
+          type: string
+          example: Contrato de arrendamiento de oficina comercial Nro 502 con Grupo Juridico Bogotá
+        correspondent:
+          type: string
+          example: Grupo Juridico Bogotá
+        document_type:
+          type: string
+          enum: [factura, contrato, informe, recibo, poliza]
+        tags:
+          type: array
+          items:
+            type: string
+          example: ["contratos", "clausulas", "inmuebles"]
+        page_count:
+          type: integer
+          example: 5
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-02-07T10:30:00.000Z"
+        score:
+          type: number
+          format: float
+          example: 4.8123
+        highlights:
+          type: array
+          description: Fragmentos relevantes del título o contenido con coincidencias envueltas en etiquetas <mark>.
+          items:
+            type: string
+          example:
+            - "...Clausula octava: el <mark>incumplimiento</mark> en el pago del <mark>canon</mark> mensual generara una <mark>penalidad</mark>..."
+
+    SearchResponse:
+      type: object
+      required:
+        - engine
+        - mode
+        - query
+        - total
+        - page
+        - page_size
+        - took_ms
+        - items
+      properties:
+        engine:
+          type: string
+          enum: [elasticsearch, mongodb]
+        mode:
+          type: string
+          enum: [fulltext, semantic, hybrid]
+        query:
+          type: string
+        total:
+          type: integer
+          example: 9
+        page:
+          type: integer
+          example: 1
+        page_size:
+          type: integer
+          example: 5
+        took_ms:
+          type: number
+          format: float
+          example: 6.42
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SearchHitItem"
+
+    SuggestItem:
+      type: object
+      required: [text, document_id, document_type, score]
+      properties:
+        text:
+          type: string
+          example: Poliza colectiva de seguro medico y cobertura hospitalaria POL-9005 (Seguros Bolivar SA)
+        document_id:
+          type: string
+          example: doc-005
+        document_type:
+          type: string
+          example: poliza
+        score:
+          type: number
+          format: float
+          example: 19.0
+
+    SuggestResponse:
+      type: object
+      required: [engine, prefix, took_ms, suggestions]
+      properties:
+        engine:
+          type: string
+          enum: [elasticsearch, mongodb]
+        prefix:
+          type: string
+          example: Poliza colectiva
+        took_ms:
+          type: number
+          format: float
+          example: 3.15
+        suggestions:
+          type: array
+          items:
+            $ref: "#/components/schemas/SuggestItem"
+
+    OcrCompletedEvent:
+      type: object
+      required: [event_id, event_type, occurred_at, correlation_id, payload]
+      properties:
+        event_id:
+          type: string
+          example: evt-ocr-completed-001
+        event_type:
+          type: string
+          enum: [OcrCompleted]
+        occurred_at:
+          type: string
+          format: date-time
+        correlation_id:
+          type: string
+          example: corr-poc-001
+        payload:
+          type: object
+          required:
+            - job_id
+            - external_reference
+            - title
+            - text
+            - correspondent
+            - document_type
+            - tags
+            - language
+            - page_count
+            - result_ref
+            - created_at
+          properties:
+            job_id:
+              type: string
+              format: uuid
+            external_reference:
+              type: string
+              description: Identificador documental en Paperless-ngx usado como clave idempotente.
+            title:
+              type: string
+            text:
+              type: string
+            correspondent:
+              type: string
+            document_type:
+              type: string
+              enum: [factura, contrato, informe, recibo, poliza]
+            tags:
+              type: array
+              items:
+                type: string
+            language:
+              type: string
+              example: spa
+            page_count:
+              type: integer
+            result_ref:
+              type: string
+              example: s3://ocr-artifacts/outputs/00000000-0000-4000-8000-000000000001/archive.pdf
+            created_at:
+              type: string
+              format: date-time
+
+    HealthResponse:
+      type: object
+      required: [status, engines]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        engines:
+          type: object
+          properties:
+            elasticsearch:
+              type: object
+              properties:
+                reachable:
+                  type: boolean
+                indexed_documents:
+                  type: integer
+            mongodb:
+              type: object
+              properties:
+                reachable:
+                  type: boolean
+                indexed_documents:
+                  type: integer
+
+    ErrorResponse:
+      type: object
+      required: [error_code, message]
+      properties:
+        error_code:
+          type: string
+          example: UNAUTHORIZED
+        message:
+          type: string
+          example: Missing or malformed Bearer token for Search Service
