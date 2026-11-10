@@ -3,7 +3,7 @@
 Documento de trabajo para la reunión de equipo — Proyecto Capstone, Desarrollo de Software 6.
 
 - Fecha: 2026-10-13
-- Estado: evaluación con decisiones parciales. El equipo aceptó Scribe.js como motor de OCR ([ADR-0005](adr/0005-scribe-js-motor-ocr.md)) y RabbitMQ como broker de mensajería ([ADR-0006](adr/0006-rabbitmq.md)) el 2026-10-13. Las recomendaciones sobre mitigación de errores y capa anticorrupción siguen siendo candidatas; si se aceptan, deben registrarse como ADR en el [registro de decisiones](decisions.md). Ninguna decisión ni recomendación implica aprobación del PO.
+- Estado: evaluación con decisiones parciales. El equipo aceptó Scribe.js como motor de OCR ([ADR-0005](adr/0005-scribe-js-motor-ocr.md)) y RabbitMQ como broker de mensajería ([ADR-0006](adr/0006-rabbitmq.md)) el 2026-10-13. La ACL como servicio en repositorio independiente con plugin delgado queda aceptada el 2026-11-10 en [ADR-0007](adr/0007-acl-servicio-repositorio-independiente.md). Las recomendaciones restantes sobre mitigación de errores siguen sujetas a sus ADR específicos. Ninguna decisión ni recomendación implica aprobación del PO.
 - Insumos: [análisis de arquitectura](analisis-arquitectura-ocr.md), [ADR-0001](adr/0001-nestjs-node-typescript.md), [ADR-0002](adr/0002-postgresql.md), diagramas del PO [`diagrams/phase-1.png`](diagrams/phase-1.png) y [`diagrams/phase-2.png`](diagrams/phase-2.png), y la copia local de Paperless-ngx.
 - Método: revisión de documentación oficial de cada tecnología (consultada el 2026-10-13) e inspección estática del código del legado. No se ejecutaron pruebas ni benchmarks; toda afirmación de rendimiento o precisión queda pendiente de los spikes de la sección 7.
 
@@ -218,9 +218,11 @@ Regla innegociable: la ACL nunca escribe en la base de datos del legado; solo us
 
 Nota sobre la restricción del PO: el plugin de las opciones A y B está escrito en Python, pero no hace OCR; solo es un cliente HTTP. Se considera compatible con la restricción, pero debe confirmarse con el PO.
 
-### 5.3 Recomendación
+### 5.3 Decisión de despliegue aceptada
 
 Opción B: servicio ACL en NestJS más un plugin parser delgado en el monolito, sin lógica de negocio.
+
+Aceptada el 2026-11-10 en [ADR-0007](adr/0007-acl-servicio-repositorio-independiente.md). La ACL se aloja en el repositorio independiente acl-service y el plugin en paperless-legacy; la API y el Worker permanecen en ocr-service. La comparación anterior se conserva como justificación de las alternativas. Esta aceptación no resuelve las decisiones de IdP, proveedor de almacenamiento ni circuit breaker.
 
 ```text
 Monolito (Celery)            ACL (NestJS)                    Servicio OCR
@@ -249,7 +251,7 @@ ConsumerPlugin
 | Motor de OCR | Scribe.js detrás de un puerto OcrEngine | Aceptado ([ADR-0005](adr/0005-scribe-js-motor-ocr.md)), pendiente de confirmación del PO | Plan B: PaddleOCR en ONNX (ppu-paddle-ocr) + pdfjs-dist + pdf-lib. Google Cloud Vision como adaptador secundario con feature flag | Pipeline del legado (OCRmyPDF, Tesseract CLI, Ghostscript, poppler, Azure DI), motores Python, tesseract.js, OCR.space, Gemini, Mistral OCR, Textract |
 | Cola de mensajes | RabbitMQ con quorum queues y DLX | Aceptado ([ADR-0006](adr/0006-rabbitmq.md)) | BullMQ + Redis propio | Kafka, NATS (complejidad); pg-boss (no sirve en fase 2) |
 | Mitigación de errores | Máquina de estados + idempotencia + outbox + reintentos con backoff + DLQ + timeouts + circuit breaker | Candidato | — | Reintentos infinitos, reencolado automático desde la DLQ |
-| ACL | Servicio NestJS separado + plugin parser delgado en el monolito | Candidato | Plugin parser con la traducción completa (opción A) | Traducción en el servicio de OCR o en el gateway |
+| ACL | Servicio NestJS en el repositorio independiente acl-service + plugin delgado en paperless-legacy | Aceptado ([ADR-0007](adr/0007-acl-servicio-repositorio-independiente.md)) | Plugin parser con la traducción completa (opción A), no elegido | Traducción en el servicio de OCR o en el gateway |
 
 ## 7. Spikes propuestos
 

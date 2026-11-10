@@ -56,6 +56,18 @@ Si el plan de adopción de la Actividad 1 cambia la prioridad o la fase de algú
 
 ## 2. Alcance de los diagramas C3
 
+### Frontera de repositorios aceptada (2026-11-10)
+
+[ADR-0007](adr/0007-acl-servicio-repositorio-independiente.md) acepta la ACL como servicio NestJS en el repositorio independiente acl-service, no como subproyecto dentro de ocr-service. Los diagramas C4 describen contenedores y relaciones de ejecución; dibujar contenedores separados no decide por sí solo la organización del código.
+
+| Repositorio | Alcance de producción |
+| --- | --- |
+| paperless-legacy | Paperless-ngx y plugin parser delgado Python. |
+| acl-service | ACL NestJS, DTOs propios del contrato OCR v1, traductores, polling, adaptadores, imagen y pipeline propios. |
+| ocr-service | API y Worker OCR, dominio y adaptadores del servicio OCR; documentación central y PoCs históricas. |
+
+La issue #38 construye únicamente API y Worker OCR. La ACL se construye y prueba desde su propio checkout, sin importar código de ocr-service ni acceder a sus bases de datos. Las integraciones de seguridad, almacenamiento, resiliencia y E2E se coordinan entre repositorios.
+
 Se incluyen los contenedores donde la Fase 1 tiene código propio o decisiones de esquema:
 
 | Contenedor | ¿En C3? | Patrón o decisión que muestra |
@@ -125,6 +137,8 @@ Componentes del flujo:
 | No existe | HealthController | Liveness/readiness requeridos por el plan 12FA. |
 
 Hallazgo de la revisión: en la PoC, `acl/acl.service.ts` importa JobStatus desde `ocr/ocr.types.ts`, es decir, la ACL depende de un tipo interno del servicio OCR porque ambos viven en el mismo proceso. En la Fase 1 la ACL mantiene su propia copia de los DTOs del contrato OCR v1 (lenguaje publicado) y nunca importa código del servicio OCR. Esto concreta la mitigación del riesgo R5 del registro de la PoC.
+
+Esta frontera queda aceptada en ADR-0007: el código definitivo de la ACL pertenece al repositorio acl-service. Las rutas de la tabla anterior son referencias a la PoC, no una indicación de crear una carpeta de producción ACL dentro de ocr-service. La independencia se verifica con builds autocontenidos y pruebas del contrato HTTP.
 
 ## 4. C3-2 y C3-4 — Microservicio OCR (API y dominio)
 
@@ -210,7 +224,7 @@ Decisiones registradas o propuestas por esta actividad (pendientes de revisión 
 1. C1 sin cambios por 12FA; su fuente se versiona en el repositorio.
 2. C2 incorpora la plataforma de logs del entorno (XI), los procesos administrativos one-off (XII) y declara los recursos adjuntos (IV) y la separación de procesos (VI, VII, VIII).
 3. Arquitectura limpia de cuatro capas en la API OCR con puertos explícitos hacia motor, persistencia, mensajería y almacenamiento; la ACL queda como capa anticorrupción con traductores de entrada y salida.
-4. La ACL no importa código del servicio OCR: mantiene sus propios DTOs del contrato v1.
+4. La ACL no importa código del servicio OCR y mantiene DTOs propios del contrato v1. Su servicio, repositorio y entrega independientes están aceptados en [ADR-0007](adr/0007-acl-servicio-repositorio-independiente.md).
 5. Circuit breaker alrededor de las llamadas remotas salientes de la ACL ([ADR-0008](adr/0008-circuit-breaker-acl.md), propuesto).
 6. Conciliar las brechas B1-B9 antes de la implementación; en especial B2 (outbox, requerido por ADR-0006) y B3 (estados vs contrato de la PoC).
 

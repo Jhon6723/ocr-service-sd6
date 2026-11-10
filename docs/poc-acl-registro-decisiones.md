@@ -9,6 +9,8 @@ Laboratorio E.3, Actividad 2 (Tarea 3) — Proyecto Capstone, Desarrollo de Soft
 
 ## 1. Decisiones técnicas adoptadas en la PoC
 
+Actualización 2026-11-10: la opción B validada en la PoC queda aceptada para producción mediante [ADR-0007](adr/0007-acl-servicio-repositorio-independiente.md). La ACL se implementará en el repositorio independiente acl-service; el plugin pertenece a paperless-legacy y API/Worker a ocr-service. Las rutas e imports de esta PoC se conservan como evidencia histórica, no como organización del código definitivo.
+
 | # | Decisión en la PoC | Qué se implementó | Justificación |
 | --- | --- | --- | --- |
 | D1 | Opción B de despliegue: servicio ACL separado en NestJS más plugin parser delgado en el monolito | Paquete Python en [`../pocs/acl-poc/paperless-plugin/`](../pocs/acl-poc/paperless-plugin/) registrado en el entry point paperless_ngx.parsers y servicio NestJS en [`../pocs/acl-poc/acl-service/`](../pocs/acl-poc/acl-service/) | Coincide con los diagramas de las fases 1 y 2 del PO, mantiene la lógica de traducción fuera del código del legado y escribe la traducción en TypeScript sobre el stack aceptado ([ADR-0001](adr/0001-nestjs-node-typescript.md)). |
@@ -105,7 +107,7 @@ Pasos siguientes para pasar de la PoC al servicio de Fase 1:
 1. Ejecutar los spikes 1 y 3 de `docs/evaluacion-tecnologias-pendientes.md` (worker con Scribe.js fuera del event loop y cola RabbitMQ con quorum queues, TTL de reintento y DLX).
 2. Sustituir el transporte base64 por carga a object storage (MinIO/S3) desde la ACL y paso de referencias en el contrato de jobs.
 3. Persistir el agregado OcrJob en PostgreSQL con máquina de estados e idempotencia por checksum + opciones.
-4. Confirmar en equipo la opción B de despliegue de la ACL y registrarla como ADR-0007 en `docs/decisions.md`.
+4. Implementar la separación aceptada en [ADR-0007](adr/0007-acl-servicio-repositorio-independiente.md): ACL NestJS en acl-service, plugin delgado en paperless-legacy y API/Worker en ocr-service. La decisión se registró el 2026-11-10; no está pendiente de aceptación ni implica que la implementación ya esté terminada.
 
 ## 4. Adecuaciones realizadas a la arquitectura después de la PoC
 
