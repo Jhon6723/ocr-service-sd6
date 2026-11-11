@@ -13,12 +13,15 @@ La [evaluación de tecnologías](../evaluacion-tecnologias-pendientes.md) compar
 
 ## Decisión
 
-Se acepta RabbitMQ como broker de mensajería del servicio de OCR, con quorum queues, mensajes persistentes y dead letter exchange (DLX) configurado en todas las colas.
+Se acepta RabbitMQ como broker de mensajería del servicio de OCR, con quorum queues y mensajes persistentes. La cola principal usa un DLX para enrutar fallos definitivos a la DLQ. La cola de reintentos usa dead lettering para devolver los trabajos a la cola principal al vencer el TTL.
+
+Se elige `amqplib` con `amqp-connection-manager` para la integración AMQP del servicio OCR en NestJS. En el spike se validó la declaración explícita de exchanges, bindings y quorum queues, el control manual de ACK/NACK y la confirmación de publicaciones.
+
+El transporter RMQ de `@nestjs/microservices` también consumió una quorum queue y permitió ACK/NACK manual y reentrega. En sus pruebas de TTL, DLQ y eventos se complementó con acceso directo a AMQP. La implementación elegida reunió esos mecanismos en una sola integración. Los comandos y resultados están en el [README del PoC](../../pocs/rabbitmq-poc/README.md).
 
 Esta decisión no implica:
 
 - Compartir el broker Redis/Valkey del legado ni interoperar con las tareas Celery del monolito.
-- Elegir la librería de integración con NestJS (ver pendientes).
 - Transportar binarios por la cola: los mensajes solo llevan ids de trabajo y referencias a artefactos.
 
 ## Justificación
@@ -47,15 +50,57 @@ Compromisos:
 - Un contenedor de infraestructura adicional que operar en desarrollo y despliegue.
 - Publicar en RabbitMQ no es transaccional con PostgreSQL: se requiere el patrón transactional outbox para no perder ni duplicar publicaciones.
 - Los reintentos con backoff no son nativos: deben construirse con colas de espera con TTL que devuelven el mensaje a la cola principal, o con el delivery-limit de las quorum queues.
-- Sin DLX configurado, los mensajes que superan el delivery-limit se descartan: la configuración de DLX es obligatoria en todas las colas.
+- La cola principal configura `ocr.jobs.dlx` para enrutar a la DLQ los mensajes rechazados sin reencolado y los que superen el límite de reentregas.
+
+## Topología validada
+
+| Elemento | Configuración |
+| --- | --- |
+| `ocr.jobs` | Exchange `direct` durable. Enruta `ocr.job.queued.v1` a `ocr.jobs.queue`. |
+| `ocr.jobs.queue` | Quorum queue durable. Recibe mensajes persistentes. El consumidor usa `prefetch=1` y ACK/NACK manual. Su DLX es `ocr.jobs.dlx`. |
+| `ocr.jobs.retry.queue` | Quorum queue durable con TTL de 5000 ms en el PoC. Al expirar, devuelve el trabajo a `ocr.jobs` con la routing key `ocr.job.queued.v1`. |
+| `ocr.jobs.dlx` | Exchange `direct` durable. Enruta `ocr.jobs.failed` a `ocr.jobs.dlq`. |
+| `ocr.jobs.dlq` | Quorum queue durable para trabajos con error permanente o que agotan sus intentos. |
+| `ocr.events` | Exchange `topic` durable. En el PoC, `ocr.completed.v1` se enruta a `search.ocr.completed.poc.queue`, que simula al futuro consumidor de Search. |
+
+Un trabajo tiene hasta dos intentos en el PoC. Si el primer fallo es temporal, el worker publica el mensaje en la cola TTL con `x-attempt: 2` y confirma el original después de que RabbitMQ confirme esa publicación. Si el segundo intento falla, o si el error es permanente, el worker emite un NACK sin reencolado y RabbitMQ lo enruta a la DLQ.
+
+## Contratos JSON v1
+
+Los dos mensajes tienen cinco campos obligatorios. `job_id`, `artifact_ref`, `external_reference` y `correlation_id` son cadenas. `options` es un objeto JSON. El contenido binario se almacena fuera del mensaje.
+
+### JobQueued
+
+Routing key `ocr.job.queued.v1`. El header `x-attempt` empieza en `1` y pasa a `2` al publicar el reintento. `artifact_ref` identifica el documento de entrada.
+
+```json
+{
+  "job_id": "job-spike-001",
+  "artifact_ref": "documents/sample.pdf",
+  "options": {},
+  "external_reference": "paperless-demo-001",
+  "correlation_id": "spike-001"
+}
+```
+
+### OcrCompleted
+
+Routing key `ocr.completed.v1`, propiedad AMQP `type=OcrCompleted` y header `x-schema-version: 1`. `artifact_ref` identifica el PDF de salida.
+
+```json
+{
+  "job_id": "job-spike-001",
+  "artifact_ref": "results/job-spike-001.pdf",
+  "options": {},
+  "external_reference": "paperless-demo-001",
+  "correlation_id": "spike-001"
+}
+```
 
 ## Aspectos pendientes / Fuera de alcance
 
-- Librería de integración con NestJS: transporter RMQ de @nestjs/microservices, @golevelup/nestjs-rabbitmq o amqplib con amqp-connection-manager. Debe validarse en un spike que permita declarar exchanges, colas de reintento y DLX explícitamente.
-- Topología concreta: exchanges, colas, routing keys, número máximo de intentos y tiempos de backoff.
-- Contratos JSON versionados de los mensajes.
-- Versión de RabbitMQ, despliegue en Docker Compose y credenciales.
-- Uso del broker en la fase 2 entre OCR y búsqueda.
+- Definir la versión de RabbitMQ, el despliegue y las credenciales para los entornos del proyecto. El PoC se validó con RabbitMQ 4.4.0.
+- Integrar el consumidor real de Search en la Fase 2. El spike validó el enrutamiento con una cola de prueba.
 
 ## Referencias
 
