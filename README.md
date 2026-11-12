@@ -1,0 +1,122 @@
+# OCR Service
+
+Scaffold del servicio OCR con arquitectura de cuatro capas, entradas separadas para API, Worker y administración.
+
+## Requisitos
+
+- Node.js 20
+- npm
+
+## Instalación
+
+```bash
+npm install
+```
+
+## Scripts
+
+| Comando | Descripción |
+| --- | --- |
+| `npm run build` | Compila TypeScript en `dist/`. |
+| `npm run build:watch` | Compila en modo observación. |
+| `npm run lint` | Ejecuta ESLint sobre `src/` y `test/`. |
+| `npm run lint:fix` | Ejecuta ESLint y aplica correcciones automáticas. |
+| `npm test` | Ejecuta las pruebas unitarias con Jest. |
+| `npm run test:cov` | Ejecuta las pruebas unitarias con cobertura. |
+| `npm run typecheck` | Verifica tipos sin emitir archivos. |
+| `npm run test:e2e` | Ejecuta las pruebas e2e de la API. |
+
+## Entradas
+
+Los comandos de inicio usan los archivos compilados en `dist/`, por lo que primero debe ejecutarse `npm run build`.
+
+### API
+
+```bash
+npm run start:api
+```
+
+Inicia la aplicación HTTP de NestJS. El puerto se toma de `PORT`; si no está definido se usa `3000`. Solo se aceptan enteros entre `1` y `65535`; un valor inválido impide el inicio.
+
+Healthchecks:
+
+- `GET /health/live` responde `200` con `{ "status": "ok" }`.
+- `GET /health/ready` responde `200` con `{ "status": "ok" }`.
+
+Ambos comprueban únicamente que la aplicación está iniciada. No verifican PostgreSQL, RabbitMQ, S3 ni otras dependencias externas.
+
+Endpoints OCR:
+
+- `POST /v1/ocr/jobs` crea un trabajo y responde `202`.
+- `GET /v1/ocr/jobs/:id` devuelve el estado público.
+- `GET /v1/ocr/jobs/:id/result` devuelve el resultado si el trabajo está en `SUCCEEDED`.
+
+El contrato completo está en [`docs/openapi-ocr-v1.yaml`](docs/openapi-ocr-v1.yaml).
+
+Ejemplo de creación:
+
+```bash
+curl -i -X POST http://localhost:3000/v1/ocr/jobs \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "artifact_ref": "documents/sample.pdf",
+    "options": { "language": "spa" },
+    "external_reference": "paperless-demo-001",
+    "correlation_id": "demo-001"
+  }'
+```
+
+Reglas del contrato:
+
+- `artifact_ref` identifica el documento de entrada; la API no recibe binarios.
+- `external_reference` debe estar presente y acepta `string | null`.
+- `correlation_id` es opcional; si falta, el servicio genera uno.
+- `GET /result` devuelve `409` mientras el trabajo está en `PENDING`, `QUEUED` o `PROCESSING`.
+- `GET /result` devuelve `404` si el trabajo no existe.
+- `DEAD_LETTERED` se expone como `FAILED`, conservando `error_code`.
+- En los mensajes `JobQueued` y `OcrCompleted` se conservan los cinco campos obligatorios de ADR-0006. Como el ADR exige `external_reference` como cadena, un valor HTTP `null` se representa en el mensaje como cadena vacía.
+
+### Worker
+
+```bash
+npm run start:worker
+```
+
+Inicializa el contexto de NestJS del Worker y registra el cierre ordenado ante `SIGINT` y `SIGTERM`. Todavía no consume RabbitMQ ni ejecuta trabajos OCR reales.
+
+### Administración
+
+```bash
+npm run admin -- <comando>
+```
+
+Inicializa el contexto de NestJS de administración. Los comandos administrativos concretos todavía no están implementados.
+
+## Estado actual
+
+El proyecto incluye:
+
+- Estructura de cuatro capas: dominio, aplicación, presentación e infraestructura.
+- Dominio de `OcrJob` con estados y transiciones encapsuladas.
+- `OcrJobResult` temporal dentro de `OcrJob` con `resultRef`, `text`, `pageCount` y `warnings`.
+- Siete códigos estables de error, incluido `INVALID_REQUEST`.
+- Contratos `JobQueued` y `OcrCompleted` con los cinco campos de ADR-0006.
+- Casos de uso `CreateJobUseCase`, `GetJobStatusUseCase`, `GetJobResultUseCase` y `ProcessJobUseCase`.
+- `JobsController`, DTOs, mapeo de estados públicos y contrato HTTP OCR v1.
+- Módulo de composición con adaptadores in-memory de scaffold.
+- Entradas separadas para API, Worker y administración.
+- Healthchecks básicos de la API.
+- Pruebas unitarias, arquitectónicas y e2e.
+
+Los adaptadores in-memory solo permiten ejecutar el scaffold: no son PostgreSQL, RabbitMQ, S3/MinIO ni un motor OCR real. El motor OCR temporal falla de forma controlada con `ENGINE_UNAVAILABLE`.
+
+Todavía no están implementados los adaptadores reales, RabbitMQ, PostgreSQL, S3/MinIO, Scribe.js, Outbox, Inbox, autenticación, el consumidor real del Worker ni el consumidor de Search.
+
+## Pruebas
+
+```bash
+npm test
+npm run test:e2e
+```
+
+Las pruebas e2e inician una aplicación NestJS real desde `AppModule` y consultan los endpoints con `supertest`.
