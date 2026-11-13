@@ -1,0 +1,253 @@
+openapi: 3.0.3
+info:
+  title: OCR Service API
+  version: 1.0.0
+  description: |
+    Contrato HTTP OCR v1 para crear trabajos asíncronos, consultar su estado y
+    recuperar el resultado. Los binarios se transportan por referencia
+    (`artifact_ref`, `result_ref`) siguiendo el patrón Claim Check de ADR-0009.
+    La API no recibe el documento original.
+
+    `external_reference` puede ser una cadena o `null` por contrato HTTP. En los
+    mensajes `JobQueued` y `OcrCompleted`, ADR-0006 exige cinco campos
+    obligatorios con `external_reference` como cadena; si el valor HTTP es
+    `null`, el mensaje usa una cadena vacía para conservar esa obligatoriedad.
+
+    El estado interno `DEAD_LETTERED` se publica como `FAILED`, conservando
+    `error_code`.
+servers:
+  - url: /
+paths:
+  /v1/ocr/jobs:
+    post:
+      summary: Crear un trabajo OCR
+      operationId: createOcrJob
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateJobRequest'
+            examples:
+              legacyDocument:
+                value:
+                  artifact_ref: documents/sample.pdf
+                  options:
+                    language: spa
+                  external_reference: paperless-demo-001
+                  correlation_id: spike-001
+              withoutExternalReference:
+                value:
+                  artifact_ref: documents/sample.pdf
+                  external_reference: null
+      responses:
+        '202':
+          description: Trabajo aceptado y encolado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateJobResponse'
+        '400':
+          description: Cuerpo inválido. `error_code` es `INVALID_REQUEST`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/ocr/jobs/{id}:
+    get:
+      summary: Consultar el estado de un trabajo OCR
+      operationId: getOcrJobStatus
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: Estado público del trabajo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobStatusResponse'
+        '404':
+          description: El trabajo no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/ocr/jobs/{id}/result:
+    get:
+      summary: Obtener el resultado de un trabajo OCR
+      operationId: getOcrJobResult
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: Resultado disponible. Solo se devuelve si el trabajo está en SUCCEEDED.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobResultResponse'
+        '404':
+          description: El trabajo no existe.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: |
+            El resultado todavía no está disponible. Se devuelve para trabajos en
+            PENDING, QUEUED o PROCESSING con `error_code: RESULT_NOT_READY`.
+            Se devuelve también para trabajos terminados sin resultado, como
+            FAILED o DEAD_LETTERED, con `error_code: RESULT_NOT_AVAILABLE`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+components:
+  parameters:
+    JobId:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+  schemas:
+    CreateJobRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - artifact_ref
+        - external_reference
+      properties:
+        artifact_ref:
+          type: string
+          minLength: 1
+          description: Referencia del documento de entrada en Object Storage.
+        options:
+          type: object
+          additionalProperties: true
+          default: {}
+          description: Opciones de OCR.
+        external_reference:
+          type: string
+          nullable: true
+          description: |
+            Referencia externa del solicitante. El campo debe estar presente y
+            puede ser una cadena o null.
+        correlation_id:
+          type: string
+          minLength: 1
+          description: |
+            Identificador de correlación. Si se omite, el servicio genera uno y
+            lo propaga en los mensajes.
+    CreateJobResponse:
+      type: object
+      required:
+        - job_id
+        - status
+      properties:
+        job_id:
+          type: string
+        status:
+          $ref: '#/components/schemas/PublicJobStatus'
+    JobStatusResponse:
+      type: object
+      required:
+        - job_id
+        - status
+        - attempts
+        - error_code
+        - created_at
+        - updated_at
+      properties:
+        job_id:
+          type: string
+        status:
+          $ref: '#/components/schemas/PublicJobStatus'
+        attempts:
+          type: integer
+          minimum: 0
+        error_code:
+          type: string
+          nullable: true
+          enum:
+            - UNSUPPORTED_MEDIA_TYPE
+            - FILE_TOO_LARGE
+            - ENCRYPTED_PDF
+            - OCR_TIMEOUT
+            - ENGINE_UNAVAILABLE
+            - INTERNAL
+            - INVALID_REQUEST
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    JobResultResponse:
+      type: object
+      required:
+        - job_id
+        - status
+        - result_ref
+        - text
+        - page_count
+        - warnings
+      properties:
+        job_id:
+          type: string
+        status:
+          type: string
+          enum:
+            - SUCCEEDED
+        result_ref:
+          type: string
+          description: Referencia del PDF buscable de salida.
+        text:
+          type: string
+          description: Texto reconocido.
+        page_count:
+          type: integer
+          minimum: 0
+        warnings:
+          type: array
+          items:
+            type: string
+    PublicJobStatus:
+      type: string
+      enum:
+        - PENDING
+        - QUEUED
+        - PROCESSING
+        - SUCCEEDED
+        - FAILED
+    OcrErrorCode:
+      type: string
+      enum:
+        - UNSUPPORTED_MEDIA_TYPE
+        - FILE_TOO_LARGE
+        - ENCRYPTED_PDF
+        - OCR_TIMEOUT
+        - ENGINE_UNAVAILABLE
+        - INTERNAL
+        - INVALID_REQUEST
+    ErrorResponse:
+      type: object
+      required:
+        - statusCode
+        - error_code
+        - message
+      properties:
+        statusCode:
+          type: integer
+        error_code:
+          type: string
+          description: |
+            Código estable. Incluye INVALID_REQUEST, JOB_NOT_FOUND,
+            RESULT_NOT_READY, RESULT_NOT_AVAILABLE, JOB_NOT_PROCESSABLE,
+            HTTP_ERROR e INTERNAL.
+        message:
+          type: string
+        status:
+          allOf:
+            - $ref: '#/components/schemas/PublicJobStatus'
+          description: Estado público del trabajo cuando aplica.
