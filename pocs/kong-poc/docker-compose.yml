@@ -1,0 +1,64 @@
+# Spike de Kong Gateway DB-less (ADR-0011). No es codigo de produccion.
+# Uso: docker compose up -d
+name: sd6-kong-poc
+
+services:
+  kong:
+    image: kong:${KONG_IMAGE_TAG:-3.9.4}
+    container_name: sd6-kong-poc-gateway
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /etc/kong/declarative/kong.yml
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_ADMIN_LISTEN: 0.0.0.0:8001
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+      KONG_LOG_LEVEL: ${KONG_LOG_LEVEL:-notice}
+      KONG_ANONYMOUS_REPORTS: "off"
+    volumes:
+      - ./kong.yml:/etc/kong/declarative/kong.yml:ro
+    ports:
+      - "127.0.0.1:${KONG_PROXY_PORT:-8000}:8000"
+      - "127.0.0.1:${KONG_ADMIN_PORT:-8001}:8001"
+    depends_on:
+      paperless-mock:
+        condition: service_healthy
+      search-mock:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  paperless-mock:
+    image: node:${NODE_IMAGE_TAG:-22.23.5-alpine}
+    container_name: sd6-kong-poc-paperless
+    environment:
+      MOCK_SERVICE: paperless
+      MOCK_PORT: "8080"
+    command: ["node", "/app/mock-server.js"]
+    volumes:
+      - ./mocks:/app:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health/ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  search-mock:
+    image: node:${NODE_IMAGE_TAG:-22.23.5-alpine}
+    container_name: sd6-kong-poc-search
+    environment:
+      MOCK_SERVICE: search
+      MOCK_PORT: "8080"
+    command: ["node", "/app/mock-server.js"]
+    volumes:
+      - ./mocks:/app:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/health/ready"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
