@@ -1,0 +1,246 @@
+# Configuracion declarativa de Kong Gateway (DB-less) para el spike del ADR-0011.
+# No es configuracion de produccion: los mocks y la clave publica son de prueba.
+_format_version: "3.0"
+
+upstreams:
+  - name: paperless-upstream
+    algorithm: round-robin
+    healthchecks:
+      active:
+        type: http
+        http_path: /health/live
+        timeout: 2
+        concurrency: 2
+        healthy:
+          interval: 30
+          successes: 1
+          http_statuses:
+            - 200
+        unhealthy:
+          interval: 30
+          http_failures: 2
+          tcp_failures: 1
+          timeouts: 1
+          http_statuses:
+            - 429
+            - 500
+            - 503
+      passive:
+        healthy:
+          successes: 1
+          http_statuses:
+            - 200
+            - 201
+            - 202
+            - 204
+            - 301
+            - 302
+            - 304
+        unhealthy:
+          http_failures: 2
+          tcp_failures: 2
+          timeouts: 2
+          http_statuses:
+            - 429
+            - 500
+            - 503
+      threshold: 0
+    targets:
+      - target: paperless-mock:8080
+        weight: 100
+
+  - name: search-upstream
+    algorithm: round-robin
+    healthchecks:
+      active:
+        type: http
+        http_path: /health/ready
+        timeout: 2
+        concurrency: 2
+        healthy:
+          interval: 3
+          successes: 1
+          http_statuses:
+            - 200
+        unhealthy:
+          interval: 3
+          http_failures: 1
+          tcp_failures: 1
+          timeouts: 1
+          http_statuses:
+            - 429
+            - 500
+            - 503
+      passive:
+        healthy:
+          successes: 1
+          http_statuses:
+            - 200
+            - 201
+            - 202
+            - 204
+            - 301
+            - 302
+            - 304
+        unhealthy:
+          http_failures: 2
+          tcp_failures: 2
+          timeouts: 2
+          http_statuses:
+            - 429
+            - 500
+            - 503
+      threshold: 0
+    targets:
+      - target: search-mock:8080
+        weight: 100
+
+services:
+  - name: search
+    url: http://search-upstream:8080
+    connect_timeout: 2000
+    read_timeout: 5000
+    write_timeout: 5000
+    routes:
+      - name: search-query
+        paths:
+          - /v1/search
+        methods:
+          - GET
+          - OPTIONS
+        strip_path: false
+      - name: search-suggest
+        paths:
+          - /v1/suggest
+        methods:
+          - GET
+          - OPTIONS
+        strip_path: false
+      - name: search-events
+        paths:
+          - /v1/events/ocr-completed
+        methods:
+          - POST
+          - OPTIONS
+        strip_path: false
+      - name: search-health
+        paths:
+          - /v1/health
+        methods:
+          - GET
+          - OPTIONS
+        strip_path: false
+
+  - name: paperless
+    url: http://paperless-upstream:8080
+    connect_timeout: 2000
+    read_timeout: 30000
+    write_timeout: 30000
+    routes:
+      - name: paperless-spa
+        paths:
+          - /
+        strip_path: false
+        protocols:
+          - http
+          - https
+
+consumers:
+  - username: search-service
+    jwt_secrets:
+      - key: kong-poc-test-issuer
+        algorithm: RS256
+        secret: test-only-not-a-secret
+        rsa_public_key: |
+          -----BEGIN PUBLIC KEY-----
+          MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtwI/EO1h9rSUwIDhdDBX
+          hKxDdQ/L6Hos1XVaqDlEV8qjCMH2CbiRJTj34qHSRaDOJgli37XB+FriqllhHA7Q
+          bnTfN+PI0urcOv4hv1Mdx9Gn+1MTGsto+ef6yEqo+ezho4QwcERdYWsn6d/whKgm
+          hPw4+9D19Nui49Ggh0yuI8dLeeALvtUsOex/zV2jlF9b68kEf9FAfkkhE6cPYMOW
+          McL7UvPNJxfb1ByF8iuEyJ1itQKXh2atLF4AoOEKGUzgV9u596c9gkjrz4euHmSv
+          uVQU0JNMvr4f/QYwYqyAiemT6cwiDZVPBa771rt5ZTtxeIC8yh1B0SGtbi0/VUX0
+          xQIDAQAB
+          -----END PUBLIC KEY-----
+
+plugins:
+  - name: correlation-id
+    config:
+      header_name: X-Correlation-ID
+      generator: uuid
+      echo_downstream: true
+
+  - name: cors
+    config:
+      origins:
+        - "*"
+      methods:
+        - GET
+        - POST
+        - PUT
+        - PATCH
+        - DELETE
+        - OPTIONS
+      headers:
+        - Accept
+        - Authorization
+        - Content-Type
+        - X-Correlation-ID
+      exposed_headers:
+        - X-Correlation-ID
+        - X-RateLimit-Limit-Minute
+        - X-RateLimit-Remaining-Minute
+        - Retry-After
+      credentials: false
+      max_age: 3600
+      preflight_continue: false
+
+  - name: request-size-limiting
+    service: paperless
+    config:
+      allowed_payload_size: 10
+      size_unit: megabytes
+      require_content_length: false
+
+  - name: rate-limiting
+    service: search
+    config:
+      policy: local
+      limit_by: ip
+      minute: 10
+      hide_client_headers: false
+
+  - name: jwt
+    route: search-query
+    config:
+      key_claim_name: iss
+      claims_to_verify:
+        - exp
+      header_names:
+        - authorization
+      uri_param_names: []
+      cookie_names: []
+      run_on_preflight: false
+
+  - name: jwt
+    route: search-suggest
+    config:
+      key_claim_name: iss
+      claims_to_verify:
+        - exp
+      header_names:
+        - authorization
+      uri_param_names: []
+      cookie_names: []
+      run_on_preflight: false
+
+  - name: jwt
+    route: search-events
+    config:
+      key_claim_name: iss
+      claims_to_verify:
+        - exp
+      header_names:
+        - authorization
+      uri_param_names: []
+      cookie_names: []
+      run_on_preflight: false
