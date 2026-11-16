@@ -32,19 +32,15 @@ Worker Celery (plugin)            ACL (NestJS)                API OCR
        │  token scope: acl      ────> │   token scope: ocr ────> │
        │                              │                          │
        │   valida scope acl           │   valida scope ocr       │
-       │   (contra el IdP)            │   (contra el IdP)        │
+       │   (firma vía JWKS localmente*)            │   (firma vía JWKS localmente*)        │
 ```
 
-El patrón es OAuth2 client credentials:
+El [ADR-0011](adr/0011-keycloak-idp-autenticacion-servicios.md) propone usar Keycloak con OAuth 2.0 Client Credentials. El spike validó este flujo:
 
-1. Un proveedor de identidad (IdP) emite los tokens. El candidato
-   documentado es Keycloak; sigue siendo candidato, no decisión aceptada.
-2. El monolito obtiene un token con alcance acl y lo usa para llamar a
-   la superficie legada de la ACL (/acl/v1/parse).
-3. La ACL obtiene su propio token con alcance ocr y lo usa para llamar a
-   la superficie nueva del servicio (/v1/ocr/jobs*).
-4. Cada servicio valida de forma independiente el token que recibe:
-   firma (JWKS), issuer, audience y expiración.
+1. Keycloak emite los JWT de acceso desde el realm `paperless-ocr`.
+2. El cliente confidencial `paperless-plugin` obtiene un token con scope `acl` y audience `acl-api` para llamar a `/acl/v1/parse`.
+3. El cliente confidencial `acl-service` obtiene su propio token con scope `ocr` y audience `ocr-api` para llamar a `/v1/ocr/jobs`.
+4. Cada servicio receptor valida la firma RS256 con las claves públicas del JWKS del realm. También verifica el issuer, su audience, la expiración y el scope de la ruta.
 
 ## 3. Por qué dos credenciales distintas
 
@@ -59,46 +55,28 @@ Es el principio de menor privilegio aplicado entre servicios:
 - Cada superficie puede tener políticas distintas (audience, expiración,
   rate limiting) sin afectar a la otra.
 
-## 4. La identidad del usuario no viaja
+## 4. Trazabilidad de la identidad del legado
 
-El servicio OCR no necesita saber quién subió el documento, solo qué job
-procesar. La ACL puede enviar el requester del legado como
-external_reference dentro del job: es un dato de trazabilidad, no una
-identidad autenticada del IdP.
+Paperless-ngx autentica al usuario final y verifica sus permisos. El plugin y la ACL se autentican con sus propias credenciales OAuth. La ACL propaga el identificador del legado en `external_reference` dentro del job para trazabilidad.
 
-Esto implica dos cosas:
-
-- La autorización sobre resultados se hace a nivel de job (¿el servicio
-  que consulta tiene acceso a este job?), no a nivel de usuario.
-- Compartir un IdP no resuelve automáticamente la correspondencia entre
-  usuarios del legado y subjects del IdP; ese mapeo es un tema pendiente
-  registrado en decisions.md.
+El servicio receptor toma las decisiones de acceso con el JWT del servicio llamante. El flujo servicio a servicio funciona sin un mapeo entre usuarios de Paperless-ngx y usuarios de Keycloak. La autorización por job sobre los resultados queda pendiente de definición.
 
 ## 5. Estado actual: qué está validado y qué falta
 
 | Aspecto | Estado | Evidencia |
 | --- | --- | --- |
-| Separación de superficies con credenciales propias (scope acl vs scope ocr) | Validado en PoC | Guard ScopeGuard y test e2e que rechaza el token de la ACL en la superficie OCR |
-| Simulación de client credentials con bearer tokens estáticos | Validado en PoC | D4 del registro de decisiones de la PoC |
-| Emisión de tokens por un IdP real | Pendiente | Keycloak es el candidato documentado; no hay ADR aceptado |
-| Validación JWT/JWKS, issuer, audience y expiración | Pendiente | Los tokens estáticos de la PoC no tienen estructura JWT |
-| Mapeo de usuarios del legado a subjects del IdP | Pendiente | Registrado como decisión abierta en decisions.md |
-| Autorización por job sobre resultados | Pendiente | La PoC no modela ownership de jobs |
+| Separación de credenciales por alcance | Validado en el PoC de ACL | `ScopeGuard` y pruebas e2e con tokens estáticos. |
+| Emisión de JWT mediante Client Credentials | Validado en el spike de Keycloak | Ambos clientes emitieron tokens con su scope y audience esperados. |
+| Validación de JWT en NestJS | Validado en el spike de Keycloak | Las rutas aceptaron los tokens correctos y rechazaron los casos de firma alterada, issuer incorrecto, audience incorrecta, expiración y scope faltante. |
+| Exportación e importación del realm | Validado en una instancia limpia | El segundo contenedor importó `realm-export.json`. Ambos clientes emitieron tokens tras regenerar sus secretos locales. |
+| Integración en el plugin, la ACL y la API OCR | Pendiente | Las pruebas HTTP se ejecutaron en rutas de prueba del PoC de NestJS. |
+| Autorización por job sobre resultados | Pendiente | Falta definir qué servicios pueden consultar cada job y sus resultados. |
+
+Los pasos y resultados se documentan en el [README del PoC de Keycloak](../pocs/keycloak-poc/README.md).
 
 ## 6. Respuesta corta para el PO
 
-El microservicio de OCR no maneja autenticación de usuarios finales: el
-monolito sigue siendo el único punto de entrada y verifica los permisos
-del usuario antes de encolar el consumo. Entre servicios usamos OAuth2
-client credentials con alcances separados — el monolito se autentica
-contra la ACL con un token de alcance acl y la ACL se autentica contra
-la API OCR con un token de alcance ocr — de modo que una credencial
-comprometida solo alcanza la superficie para la que fue emitida. La
-separación de credenciales ya está validada en la PoC con tokens
-estáticos por alcance; la emisión real por un IdP (Keycloak es el
-candidato) y la validación JWT/JWKS quedan como decisión pendiente para
-Fase 1, porque implican además mapear identidades y permisos entre el
-IdP y el legado.
+Paperless-ngx sigue autenticando a los usuarios finales. Para las llamadas internas, el plugin se autentica ante la ACL con el scope `acl` y la ACL se autentica ante OCR con el scope `ocr`. El spike comprobó que cada ruta acepta el token de su servicio y rechaza el token destinado al otro. El identificador del legado se conserva en `external_reference` para rastrear el job. La propuesta de adopción de Keycloak está documentada en el [ADR-0011](adr/0011-keycloak-idp-autenticacion-servicios.md).
 
 ## Referencias
 
@@ -107,7 +85,8 @@ IdP y el legado.
   la ACL (fila Identidad) y flujo recomendado de la opción B.
 - `docs/poc-acl-registro-decisiones.md` — decisión D4 (credenciales por
   alcance) y limitaciones de la PoC.
-- `docs/decisions.md` — IdP y mapeo de identidades como tema pendiente.
+- [ADR-0011](adr/0011-keycloak-idp-autenticacion-servicios.md) — propuesta de adopción de Keycloak y diseño de autenticación entre servicios.
+- [Registro de decisiones](decisions.md) — estado del ADR y pendientes de integración.
 - `pocs/acl-poc/acl-service/src/auth/scope.guard.ts` — implementación de
   la separación por alcance.
 - `pocs/acl-poc/acl-service/test/acl.e2e-spec.ts` — test que demuestra

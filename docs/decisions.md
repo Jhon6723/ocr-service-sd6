@@ -18,6 +18,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 | [ADR-0008](adr/0008-circuit-breaker-acl.md) | Circuit breaker en las llamadas remotas salientes de la ACL | Propuesto | 2026-10-25 |
 | [ADR-0009](adr/0009-object-storage-s3.md) | Object storage S3-compatible para binarios y artefactos del servicio de OCR | Propuesto | 2026-11-03 |
 | [ADR-0010](adr/0010-elasticsearch-motor-busqueda.md) | Elasticsearch como motor de base de datos del Microservicio de Búsqueda | Aceptado | 2026-11-08 |
+| [ADR-0011](adr/0011-keycloak-idp-autenticacion-servicios.md) | Keycloak como IdP para la autenticación entre Paperless-ngx, ACL y OCR | Propuesto | 2026-11-15 |
 
 ## Contexto
 
@@ -31,6 +32,8 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 
 - Actualización 2026-11-10: se acepta la opción B de despliegue de la ACL y se hace explícita la frontera de repositorios en [ADR-0007](adr/0007-acl-servicio-repositorio-independiente.md). La ACL vive en el proyecto independiente acl-service, con dependencias, imagen y pipeline propios; paperless-legacy contiene el plugin delgado y ocr-service conserva API y Worker OCR. No se permiten imports de internals entre ACL y OCR; la compatibilidad se comprueba sobre el contrato HTTP v1. Se corrige la ambigüedad del backlog #38 y del contexto del workspace. Tener el mismo lenguaje no es una razón para compartir codebase. La decisión está aceptada; la implementación definitiva sigue pendiente.
 
+- Actualización 2026-11-15: el spike validó Keycloak 26.8.2 como IdP para la autenticación entre servicios mediante OAuth 2.0 Client Credentials. El plugin de Paperless-ngx usa el scope `acl` y la audience `acl-api`. La ACL usa el scope `ocr` y la audience `ocr-api`. El identificador del legado viaja en `external_reference` para trazabilidad. La propuesta de adopción se registra en el [ADR-0011](adr/0011-keycloak-idp-autenticacion-servicios.md).
+
 ## Temas aún pendientes (candidatos, no decididos)
 
 - Licencia del repositorio del servicio de OCR: Scribe.js es AGPL-3.0, por lo que el servicio debe publicarse bajo AGPL-3.0 o una licencia compatible. Debe decidirse antes de publicar o desplegar el servicio.
@@ -38,7 +41,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 - ORM y framework de migraciones.
 - Adaptador cloud secundario de OCR (Google Cloud Vision) y política de fallback.
 - Estrategia de mitigación de errores (reintentos, DLQ, idempotencia, outbox, circuit breaker). El circuit breaker en la ACL quedó propuesto en [ADR-0008](adr/0008-circuit-breaker-acl.md); el resto de la estrategia sigue abierto.
-- IdP (Keycloak u otro) y mapeo de identidades/permisos con el legado.
+- Revisión del ADR-0011 e integración de Keycloak en el plugin, la ACL y la API OCR. Queda por definir la autorización por job sobre los resultados.
 - Proveedor de object storage para binarios y artefactos. Propuesta registrada en [ADR-0009](adr/0009-object-storage-s3.md) (MinIO en desarrollo, S3 gestionado en despliegue, acceso por puerto ArtifactStorage), pendiente de revisión del equipo.
 - Configuración declarativa y ADR de Kong Gateway para la fase 2. El equipo eligió Kong Gateway sobre NGINX y Traefik (ver [`api-gateway-fase2.md`](./api-gateway-fase2.md)); queda pendiente ejecutar el spike en modo DB-less (`kong.yml`) con los plugins de enrutamiento, correlation-id, límites de tráfico y validación JWT, y registrar el ADR correspondiente.
 - Contratos exactos de la API y esquema de persistencia del servicio. El diseño C3 de la Fase 1 está en [`arquitectura-c3-fase1.md`](./arquitectura-c3-fase1.md); las brechas de esquema y contratos siguen pendientes de conciliación. La separación de la ACL en su propio repositorio y la prohibición de importar internals del OCR ya están aceptadas en ADR-0007.
