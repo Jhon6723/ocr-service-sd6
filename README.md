@@ -123,7 +123,7 @@ Las pruebas e2e inician una aplicación NestJS real desde `AppModule` y consulta
 
 ## Transición y migración OCR
 
-La estrategia principal de #53 es Expand–Migrate–Contract con backfill selectivo, sin escritura dual por defecto. El ownership, las puertas de corte, la idempotencia y los runbooks están en [ADR-0011](docs/adr/0011-emc-migracion-ocr.md).
+La estrategia principal de #53 es Expand–Migrate–Contract con backfill selectivo, sin escritura dual por defecto. El ownership, las puertas de corte, la idempotencia y los runbooks están en [ADR-0013](docs/adr/0013-emc-migracion-ocr.md).
 
 El ADR registra el diseño, no una migración ejecutada. El backfill y el rollback operacional siguen condicionados a las integraciones reales y a las evidencias de #52; no se deben presentar los adaptadores in-memory como persistencia, broker ni motor OCR productivos.
 

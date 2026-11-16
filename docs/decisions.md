@@ -18,7 +18,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 | [ADR-0008](adr/0008-circuit-breaker-acl.md) | Circuit breaker en las llamadas remotas salientes de la ACL | Propuesto | 2026-10-25 |
 | [ADR-0009](adr/0009-object-storage-s3.md) | Object storage S3-compatible para binarios y artefactos del servicio de OCR | Propuesto | 2026-11-03 |
 | [ADR-0010](adr/0010-elasticsearch-motor-busqueda.md) | Elasticsearch como motor de base de datos del Microservicio de Búsqueda | Aceptado | 2026-11-08 |
-| [ADR-0011](adr/0011-emc-migracion-ocr.md) | Expand–Migrate–Contract con backfill selectivo para la transición OCR | Aceptado para diseño y ensayo; ejecución pendiente | 2026-11-15 |
+| [ADR-0013](adr/0013-emc-migracion-ocr.md) | Expand–Migrate–Contract con backfill selectivo para la transición OCR | Aceptado para diseño y ensayo; ejecución pendiente | 2026-11-15 |
 
 ## Contexto
 
@@ -34,7 +34,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 
 ## Temas aún pendientes (candidatos, no decididos)
 
-- La estrategia EMC de #53 queda registrada en [ADR-0011](adr/0011-emc-migracion-ocr.md) por solicitud de Jhon Rivera. No se adopta escritura dual por defecto ni se migra toda la DB de Paperless. Siguen pendientes el ensayo integral, el contrato de artefactos, la recuperación de creaciones HTTP ambiguas, los umbrales calibrados y la autorización de corte. La decisión no acepta ADR-0008/0009 ni acredita una migración ejecutada.
+- La estrategia EMC de #53 queda registrada en [ADR-0013](adr/0013-emc-migracion-ocr.md) por solicitud de Jhon Rivera. No se adopta escritura dual por defecto ni se migra toda la DB de Paperless. Siguen pendientes el ensayo integral, el contrato de artefactos, la recuperación de creaciones HTTP ambiguas, los umbrales calibrados y la autorización de corte. La decisión no acepta ADR-0008/0009 ni acredita una migración ejecutada.
 
 - Licencia del repositorio del servicio de OCR: Scribe.js es AGPL-3.0, por lo que el servicio debe publicarse bajo AGPL-3.0 o una licencia compatible. Debe decidirse antes de publicar o desplegar el servicio.
 - Confirmación del PO sobre Scribe.js frente a la restricción de no reutilizar tecnologías del legado.

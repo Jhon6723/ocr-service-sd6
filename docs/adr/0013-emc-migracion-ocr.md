@@ -1,4 +1,4 @@
-# ADR-0011: Expand–Migrate–Contract para la transición incremental del OCR
+# ADR-0013: Expand–Migrate–Contract para la transición incremental del OCR
 
 - Estado: Aceptado para el diseño y el ensayo del Laboratorio E.7 por solicitud de Jhon Rivera; el corte productivo requiere validación posterior.
 - Fecha de registro: 2026-11-15.
