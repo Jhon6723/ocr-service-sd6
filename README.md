@@ -127,4 +127,4 @@ La estrategia principal de #53 es Expand–Migrate–Contract con backfill selec
 
 El ADR registra el diseño, no una migración ejecutada. El backfill y el rollback operacional siguen condicionados a las integraciones reales y a las evidencias de #52; no se deben presentar los adaptadores in-memory como persistencia, broker ni motor OCR productivos.
 
-El [documento del Laboratorio E.7](docs/laboratorios/e7-laboratorio-semana-7.md) consolida la evidencia HTTP real y distingue los ensayos pendientes. Es un corte parcial mientras no se completen #52, #53 y las reflexiones del equipo.
+En el workspace del curso, el documento y las evidencias del Laboratorio E.7 se mantienen en `../laboratories/lab_7/`, fuera de este repositorio desplegable. La ADR conserva aquí la decisión de arquitectura; el cierre de #52/#53 requiere los ensayos y las reflexiones correspondientes.
