@@ -1,6 +1,7 @@
 import 'reflect-metadata';
 import { join } from 'node:path';
 import { DataSource } from 'typeorm';
+import { buildDataSourceOptions } from './database-options';
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -14,10 +15,6 @@ const migrationsDirectory = isCompiled
   : join(__dirname, '..', '..', '..', 'migrations');
 
 export const AppDataSource = new DataSource({
-  type: 'postgres',
-  url: databaseUrl,
-  entities: [],
+  ...buildDataSourceOptions(databaseUrl),
   migrations: [join(migrationsDirectory, isCompiled ? '*.js' : '*.ts')],
-  synchronize: false,
-  migrationsRun: false,
 });

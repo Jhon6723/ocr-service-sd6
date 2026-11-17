@@ -63,7 +63,13 @@ function repositoryFor(job: OcrJob | null): {
   const findById = jest.fn().mockResolvedValue(job);
 
   return {
-    repository: { findById, save: jest.fn() },
+    repository: {
+      findById,
+      save: jest.fn(),
+      createWithOutbox: jest.fn(),
+      isProcessed: jest.fn(),
+      commitProcessed: jest.fn(),
+    },
     findById,
   };
 }
@@ -135,6 +141,9 @@ describe('GetJobResultUseCase', () => {
     const repository: JobRepository = {
       findById: jest.fn().mockRejectedValue(error),
       save: jest.fn(),
+      createWithOutbox: jest.fn(),
+      isProcessed: jest.fn(),
+      commitProcessed: jest.fn(),
     };
 
     await expect(

@@ -21,13 +21,13 @@ export function toJobQueuedMessage(job: OcrJob): JobQueuedMessage {
 }
 
 export function toOcrCompletedMessage(job: OcrJob): OcrCompletedMessage {
-  if (job.result === null) {
+  if (job.resultRef === null) {
     throw new Error('OcrJob result is required to publish OcrCompleted');
   }
 
   return {
     job_id: job.id,
-    artifact_ref: job.result.resultRef,
+    artifact_ref: job.resultRef,
     options: job.options,
     external_reference: externalReferenceForMessage(job),
     correlation_id: job.correlationId,

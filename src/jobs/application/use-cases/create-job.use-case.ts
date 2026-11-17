@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { JobStatus } from '../../domain/enums/job-status.enum';
 import { OcrJob } from '../../domain/entities/ocr-job';
-import type { JobPublisher } from '../../domain/ports/job-publisher.port';
 import type { JobRepository } from '../../domain/ports/job-repository.port';
 import { toJobQueuedMessage } from '../mappers/job-message.mapper';
 
@@ -23,7 +22,6 @@ export type JobIdGenerator = () => string;
 export class CreateJobUseCase {
   constructor(
     private readonly jobRepository: JobRepository,
-    private readonly jobPublisher: JobPublisher,
     private readonly generateJobId: JobIdGenerator = randomUUID,
   ) {}
 
@@ -59,8 +57,10 @@ export class CreateJobUseCase {
     });
 
     job.markQueued();
-    await this.jobRepository.save(job);
-    await this.jobPublisher.publishJobQueued(toJobQueuedMessage(job), 1);
+    await this.jobRepository.createWithOutbox(job, {
+      eventType: 'JobQueued',
+      payload: toJobQueuedMessage(job),
+    });
 
     return {
       jobId: job.id,

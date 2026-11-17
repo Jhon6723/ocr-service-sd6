@@ -25,6 +25,7 @@ npm install
 | `npm run test:cov` | Ejecuta las pruebas unitarias con cobertura. |
 | `npm run typecheck` | Verifica tipos sin emitir archivos. |
 | `npm run test:e2e` | Ejecuta las pruebas e2e de la API. |
+| `npm run test:integration` | Ejecuta las pruebas de integración contra PostgreSQL. |
 | `npm run migration:run` | Aplica las migraciones pendientes con ts-node. |
 | `npm run migration:revert` | Revierte la última migración aplicada con ts-node. |
 | `npm run migration:show` | Muestra el estado de las migraciones con ts-node. |
@@ -82,6 +83,19 @@ Para eliminar también el volumen de datos:
 ```bash
 docker compose down -v
 ```
+
+### Pruebas de integración
+
+Las pruebas de integración usan una base separada `ocr_test` en el mismo PostgreSQL del compose. El usuario `ocr` puede crearla:
+
+```bash
+docker exec ocr-service-postgres psql -U ocr -d postgres -c "CREATE DATABASE ocr_test"
+export DATABASE_URL=postgres://ocr:ocr@localhost:55432/ocr_test
+npm run migration:run
+npm run test:integration
+```
+
+La prueba trunca `processed_message`, `outbox_message` y `ocr_job` antes de cada caso, por lo que no debe apuntar a una base con datos que se quieran conservar. Sin `DATABASE_URL`, el archivo de integración se omite y `npm test` no lo ejecuta.
 
 ## Entradas
 
@@ -161,13 +175,14 @@ El proyecto incluye:
 - Casos de uso `CreateJobUseCase`, `GetJobStatusUseCase`, `GetJobResultUseCase` y `ProcessJobUseCase`.
 - `JobsController`, DTOs, mapeo de estados públicos y contrato HTTP OCR v1.
 - Módulo de composición con adaptadores in-memory de scaffold.
+- Persistencia PostgreSQL opcional de `ocr_job`, `outbox_message` y `processed_message` con TypeORM y transacciones, activa cuando `DATABASE_URL` está definida.
 - Entradas separadas para API, Worker y administración.
 - Healthchecks básicos de la API.
 - Pruebas unitarias, arquitectónicas y e2e.
 
 Los adaptadores in-memory solo permiten ejecutar el scaffold: no son PostgreSQL, RabbitMQ, S3/MinIO ni un motor OCR real. El motor OCR temporal falla de forma controlada con `ENGINE_UNAVAILABLE`.
 
-Todavía no están implementados los adaptadores reales, RabbitMQ, PostgreSQL, S3/MinIO, Scribe.js, Outbox, Inbox, autenticación, el consumidor real del Worker ni el consumidor de Search.
+Todavía no están implementados el relay del outbox hacia RabbitMQ, el consumidor real del Worker, S3/MinIO, Scribe.js, autenticación ni el consumidor de Search. El adaptador PostgreSQL no persiste el texto OCR, el número de páginas, los warnings ni el mensaje de error porque el esquema vigente no tiene columnas para ellos; `GET /result` sigue limitado al adaptador in-memory.
 
 ## Pruebas
 

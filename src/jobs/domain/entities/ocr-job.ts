@@ -14,6 +14,24 @@ export interface CreateOcrJobInput {
   createdAt?: Date;
 }
 
+export interface RestoreOcrJobInput {
+  id: string;
+  status: JobStatus;
+  attempts: number;
+  artifactRef: string | null;
+  resultRef: string | null;
+  result?: OcrJobResult | null;
+  errorCode: OcrErrorCode | null;
+  errorMessage?: string | null;
+  options: Readonly<Record<string, unknown>>;
+  externalReference: string | null;
+  correlationId: string;
+  maxAttempts?: number;
+  createdAt: Date;
+  updatedAt: Date;
+  heartbeatAt: Date | null;
+}
+
 const DEFAULT_MAX_ATTEMPTS = 3;
 
 export class OcrJob {
@@ -21,6 +39,7 @@ export class OcrJob {
   private _status: JobStatus;
   private _attempts: number;
   private _artifactRef: string | null;
+  private _resultRef: string | null;
   private _result: OcrJobResult | null;
   private _errorCode: OcrErrorCode | null;
   private _errorMessage: string | null;
@@ -30,6 +49,7 @@ export class OcrJob {
   private readonly _maxAttempts: number;
   private readonly _createdAt: Date;
   private _updatedAt: Date;
+  private _heartbeatAt: Date | null;
 
   private constructor(input: CreateOcrJobInput) {
     const id = input.id.trim();
@@ -65,6 +85,7 @@ export class OcrJob {
     this._status = JobStatus.Pending;
     this._attempts = 0;
     this._artifactRef = input.artifactRef ?? null;
+    this._resultRef = null;
     this._result = null;
     this._errorCode = null;
     this._errorMessage = null;
@@ -74,10 +95,45 @@ export class OcrJob {
     this._maxAttempts = maxAttempts;
     this._createdAt = createdAt;
     this._updatedAt = createdAt;
+    this._heartbeatAt = null;
   }
 
   static create(input: CreateOcrJobInput): OcrJob {
     return new OcrJob(input);
+  }
+
+  static restore(input: RestoreOcrJobInput): OcrJob {
+    if (!Number.isInteger(input.attempts) || input.attempts < 0) {
+      throw new Error('OcrJob attempts must be a non-negative integer');
+    }
+
+    if (input.resultRef !== null && input.resultRef.trim().length === 0) {
+      throw new Error('OcrJob resultRef must not be empty');
+    }
+
+    const job = new OcrJob({
+      id: input.id,
+      artifactRef: input.artifactRef,
+      options: input.options,
+      externalReference: input.externalReference,
+      correlationId: input.correlationId,
+      maxAttempts: input.maxAttempts,
+      createdAt: input.createdAt,
+    });
+
+    job._status = input.status;
+    job._attempts = input.attempts;
+    job._resultRef = input.resultRef;
+    job._result =
+      input.result === undefined || input.result === null
+        ? null
+        : createOcrJobResult(input.result);
+    job._errorCode = input.errorCode;
+    job._errorMessage = input.errorMessage ?? null;
+    job._updatedAt = input.updatedAt;
+    job._heartbeatAt = input.heartbeatAt;
+
+    return job;
   }
 
   get id(): string {
@@ -101,7 +157,7 @@ export class OcrJob {
   }
 
   get resultRef(): string | null {
-    return this._result?.resultRef ?? null;
+    return this._resultRef;
   }
 
   get errorCode(): OcrErrorCode | null {
@@ -136,6 +192,10 @@ export class OcrJob {
     return this._updatedAt;
   }
 
+  get heartbeatAt(): Date | null {
+    return this._heartbeatAt;
+  }
+
   markQueued(): void {
     this.assertTransition(JobStatus.Pending, JobStatus.Queued, 'markQueued');
 
@@ -153,6 +213,7 @@ export class OcrJob {
 
     this._attempts += 1;
     this._status = JobStatus.Processing;
+    this._heartbeatAt = new Date();
     this.clearError();
     this.touch();
   }
@@ -164,7 +225,9 @@ export class OcrJob {
       'markSucceeded',
     );
 
-    this._result = createOcrJobResult(result);
+    const createdResult = createOcrJobResult(result);
+    this._result = createdResult;
+    this._resultRef = createdResult.resultRef;
     this._status = JobStatus.Succeeded;
     this.clearError();
     this.touch();
@@ -180,6 +243,7 @@ export class OcrJob {
       'markFailedPermanently',
     );
 
+    this._resultRef = null;
     this._result = null;
     this._status = JobStatus.Failed;
     this.setError(errorCode, errorMessage);
@@ -205,6 +269,7 @@ export class OcrJob {
       this._status = JobStatus.Queued;
       this.clearError();
     } else {
+      this._resultRef = null;
       this._result = null;
       this._status = JobStatus.DeadLettered;
       this.setError(errorCode, errorMessage);
@@ -223,6 +288,7 @@ export class OcrJob {
       'markDeadLetteredFromQueue',
     );
 
+    this._resultRef = null;
     this._result = null;
     this._status = JobStatus.DeadLettered;
     this.setError(errorCode, errorMessage);
