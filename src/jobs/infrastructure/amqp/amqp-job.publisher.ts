@@ -1,8 +1,8 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import * as amqp from 'amqplib';
-import type { JobPublisher } from '../../jobs/domain/ports/job-publisher.port';
-import type { JobQueuedMessage } from '../../jobs/domain/messages/job-queued.message';
-import type { OcrCompletedMessage } from '../../jobs/domain/messages/ocr-completed.message';
+import type { JobPublisher } from '../../domain/ports/job-publisher.port';
+import type { JobQueuedMessage } from '../../domain/messages/job-queued.message';
+import type { OcrCompletedMessage } from '../../domain/messages/ocr-completed.message';
 
 @Injectable()
 export class AmqpJobPublisher implements JobPublisher {

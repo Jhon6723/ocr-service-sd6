@@ -1,9 +1,10 @@
-import { Inject, Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnApplicationShutdown, OnModuleInit } from '@nestjs/common';
 import * as amqp from 'amqplib';
 import { ProcessJobUseCase } from '../jobs/application/use-cases/process-job.use-case';
+import { AmqpTopologyInitializer } from '../jobs/infrastructure/amqp/amqp-topology.initializer';
 
 @Injectable()
-export class AmqpConsumer implements OnApplicationShutdown {
+export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
     private readonly logger = new Logger(AmqpConsumer.name);
     private isShuttingDown = false;
     private activeConsumerTag: string | null = null;
@@ -11,7 +12,13 @@ export class AmqpConsumer implements OnApplicationShutdown {
     constructor(
         @Inject('AMQP_CHANNEL') private readonly channel: amqp.Channel,
                 private readonly processJobUseCase: ProcessJobUseCase,
+                private readonly topologyInitializer: AmqpTopologyInitializer,
     ) {}
+
+    async onModuleInit(): Promise<void> {
+        await this.topologyInitializer.setupTopology();
+        await this.startConsuming();
+    }
 
     async startConsuming(): Promise<void> {
         await this.channel.prefetch(1);
