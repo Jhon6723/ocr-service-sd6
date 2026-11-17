@@ -120,3 +120,11 @@ npm run test:e2e
 ```
 
 Las pruebas e2e inician una aplicación NestJS real desde `AppModule` y consultan los endpoints con `supertest`.
+
+## Transición y migración OCR
+
+La estrategia principal de #53 es Expand–Migrate–Contract con backfill selectivo, sin escritura dual por defecto. El ownership, las puertas de corte, la idempotencia y los runbooks están en [ADR-0013](docs/adr/0013-emc-migracion-ocr.md).
+
+El ADR registra el diseño, no una migración ejecutada. El backfill y el rollback operacional siguen condicionados a las integraciones reales y a las evidencias de #52; no se deben presentar los adaptadores in-memory como persistencia, broker ni motor OCR productivos.
+
+En el workspace del curso, el documento y las evidencias del Laboratorio E.7 se mantienen en `../laboratories/lab_7/`, fuera de este repositorio desplegable. La ADR conserva aquí la decisión de arquitectura; el cierre de #52/#53 requiere los ensayos y las reflexiones correspondientes.

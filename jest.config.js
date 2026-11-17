@@ -11,4 +11,14 @@ module.exports = {
     '!src/worker/main.ts',
     '!src/admin/main.ts',
   ],
+  transform: {
+    '^.+\\.[tj]sx?$': [
+      'ts-jest',
+      {
+        // Node16 is a hybrid kind; isolatedModules is incompatible with
+        // emitDecoratorMetadata (NestJS DI), so suppress the notice instead.
+        diagnostics: { ignoreCodes: [151002] },
+      },
+    ],
+  },
 };

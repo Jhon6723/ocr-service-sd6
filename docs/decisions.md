@@ -20,7 +20,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 | [ADR-0010](adr/0010-elasticsearch-motor-busqueda.md) | Elasticsearch como motor de base de datos del Microservicio de Búsqueda | Aceptado | 2026-11-08 |
 | [ADR-0011](adr/0011-kong-gateway.md) | Kong Gateway en modo declarativo DB-less como gateway de borde de la Fase 2 | Propuesto | 2026-11-13 |
 | [ADR-0011](adr/0012-keycloak-idp-autenticacion-servicios.md) | Keycloak como IdP para la autenticación entre Paperless-ngx, ACL y OCR | Propuesto | 2026-11-15 |
-
+| [ADR-0013](adr/0013-emc-migracion-ocr.md) | Expand–Migrate–Contract con backfill selectivo para la transición OCR | Aceptado para diseño y ensayo; ejecución pendiente | 2026-11-15 |
 
 ## Contexto
 
@@ -38,6 +38,8 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 - Actualización 2026-11-15: el spike validó Keycloak 26.8.2 como IdP para la autenticación entre servicios mediante OAuth 2.0 Client Credentials. El plugin de Paperless-ngx usa el scope `acl` y la audience `acl-api`. La ACL usa el scope `ocr` y la audience `ocr-api`. El identificador del legado viaja en `external_reference` para trazabilidad. La propuesta de adopción se registra en el [ADR-0011](adr/0011-keycloak-idp-autenticacion-servicios.md).
 
 ## Temas aún pendientes (candidatos, no decididos)
+
+- La estrategia EMC de #53 queda registrada en [ADR-0013](adr/0013-emc-migracion-ocr.md) por solicitud de Jhon Rivera. No se adopta escritura dual por defecto ni se migra toda la DB de Paperless. Siguen pendientes el ensayo integral, el contrato de artefactos, la recuperación de creaciones HTTP ambiguas, los umbrales calibrados y la autorización de corte. La decisión no acepta ADR-0008/0009 ni acredita una migración ejecutada.
 
 - Licencia del repositorio del servicio de OCR: Scribe.js es AGPL-3.0, por lo que el servicio debe publicarse bajo AGPL-3.0 o una licencia compatible. Debe decidirse antes de publicar o desplegar el servicio.
 - Confirmación del PO sobre Scribe.js frente a la restricción de no reutilizar tecnologías del legado.
