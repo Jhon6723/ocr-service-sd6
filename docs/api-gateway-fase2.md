@@ -1,7 +1,7 @@
 # API Gateway en el Capstone: papel, alcance y elección de Kong Gateway (Fase 2)
 
-- Fecha: 2026-11-03 (actualizado 2026-11-08)
-- Estado: Kong Gateway elegido por el equipo; pendiente de spike de configuración declarativa y registro del ADR correspondiente.
+- Fecha: 2026-11-03 (actualizado 2026-11-13)
+- Estado: Kong Gateway elegido por el equipo; spike DB-less ejecutado y [ADR-0011](adr/0011-kong-gateway.md) registrado en estado Propuesto, pendiente de aceptación del equipo.
 - Insumos: diagramas del PO [`diagrams/phase-1.png`](diagrams/phase-1.png) y [`diagrams/phase-2.png`](diagrams/phase-2.png), flujos de interacción del Laboratorio E.5 en [`orquestacion-coreografia-flujos.md`](orquestacion-coreografia-flujos.md), diseño C3 en [`arquitectura-c3-fase1.md`](arquitectura-c3-fase1.md), modelo de autenticación en [`modelo-autenticacion-ocr.md`](modelo-autenticacion-ocr.md) y la evaluación de opciones de traducción en [`evaluacion-tecnologias-pendientes.md`](evaluacion-tecnologias-pendientes.md) (opción D descartada).
 
 ## 1. Qué problema resuelve y alcance tras descartar una UI nueva
@@ -63,9 +63,9 @@ Decisión acordada por el equipo (2026-11-08): se elige **Kong Gateway** (en mod
 
 ## 7. Estado y pasos siguientes
 
-1. Ejecutar el spike de Kong Gateway en Docker Compose (modo DB-less con `kong.yml`) y registrar el ADR en [`decisions.md`](decisions.md).
-2. Definir en `kong.yml` las rutas concretas del gateway: las rutas de búsqueda hacia el pool del Microservicio de Búsqueda y las rutas de ingesta y gestión documental hacia el monolito Paperless-ngx.
-3. Configurar los plugins de borde en Kong (correlation-id, request-size-limiting, rate-limiting, cors y validación JWT contra Keycloak) manteniendo las políticas de autorización por alcance dentro de cada servicio.
+1. Spike ejecutado: Kong Gateway OSS 3.9.4 en Docker Compose, modo DB-less con `kong.yml` versionado, ruteo por path, health checks activos y pasivos y plugins de borde. La evidencia reproducible está en [`../pocs/kong-poc/`](../pocs/kong-poc/README.md).
+2. ADR registrado en [`adr/0011-kong-gateway.md`](adr/0011-kong-gateway.md), estado Propuesto, y enlazado desde [`decisions.md`](decisions.md).
+3. Pendiente: integrar Keycloak real y definir la rotación de claves públicas (el plugin jwt de Kong OSS no descarga JWKS), validar audience en el borde, definir la política de rate limiting para varias réplicas, añadir TLS y ejecutar pruebas de carga. La autorización por alcance sigue dentro de cada servicio.
 
 ## Referencias
 
