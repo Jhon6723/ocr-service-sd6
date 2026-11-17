@@ -25,6 +25,7 @@ build/
 Thumbs.db
 .idea/
 *.swp
+*.kate-swp
 
 # NOTA: los *.log dentro de logs/ NO se ignoran: son evidencia
 # de las sesiones de IA y forman parte del entregable.
