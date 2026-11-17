@@ -140,8 +140,8 @@ describe('OCR Service Integration Tests (Frontend & ACL)', () => {
             expect(response.body).toEqual(
                 expect.objectContaining({
                     jobId: expect.any(String),
-                                        status: 'PROCESSING',
-                                        createdAt: expect.any(String),
+                    status: 'PROCESSING',
+                    createdAt: expect.any(String),
                 }),
             );
         });
@@ -169,9 +169,9 @@ describe('OCR Service Integration Tests (Frontend & ACL)', () => {
             expect(response.body).toEqual(
                 expect.objectContaining({
                     id: expect.any(String),
-                                        documentId: expect.any(String),
-                                        extractedText: expect.any(String),
-                                        confidence: expect.any(Number),
+                    documentId: expect.any(String),
+                    extractedText: expect.any(String),
+                    confidence: expect.any(Number),
                 }),
             );
         });
