@@ -26,9 +26,18 @@ Método de este borrador: revisión de documentación oficial y de los metadatos
 
 ## Decisión
 
-Pendiente. Este borrador no selecciona un ORM ni un runner de migraciones. La decisión la confirma el equipo después de revisar las alternativas y, si corresponde, ejecutar el spike de la sección de aspectos pendientes.
+TypeORM (con `@nestjs/typeorm`) como ORM y su CLI de migraciones como herramienta de migraciones.
 
-Cualquier alternativa que se confirme debe conservar estas condiciones, ya acordadas en los ADR y en el diseño C3:
+Motivos:
+
+- módulo oficial `@nestjs/typeorm` para NestJS 11,
+- compatible con la configuración actual (Node 20.19, módulos Node16) sin cambiar a ESM,
+- soporta `jsonb`, `uuid`, `enum` y `@Check` de forma nativa,
+- migraciones por CLI como proceso aparte, con `migrationsRun` en false por defecto.
+
+Elección del autor del issue #44, pendiente de confirmación del equipo.
+
+La opción elegida debe conservar estas condiciones, ya acordadas en los ADR y en el diseño C3:
 
 - El ORM no aparece en el dominio: JobRepository sigue siendo el puerto y el adaptador de infraestructura hace el mapeo.
 - Las migraciones se ejecutan en un proceso administrativo aparte, nunca al arrancar la API o el Worker.
@@ -73,7 +82,7 @@ Conclusión del criterio: las tres opciones cubren JSONB, UUID y enums. TypeORM 
 | --- | --- | --- |
 | TypeORM | `typeorm migration:run -- -d <data-source>` y `migration:revert`; también `migration:generate` ([migraciones](https://typeorm.io/docs/advanced-topics/migrations/)) | `migrationsRun` vale false por defecto, es decir, no se ejecutan al iniciar la aplicación ([setup de migraciones](https://typeorm.io/docs/migrations/setup/)). |
 | Prisma | `prisma migrate dev` en desarrollo y `prisma migrate deploy` en CI/CD o producción ([desarrollo y producción](https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/development-and-production)) | La documentación indica que `migrate dev` no debe usarse en producción y que `migrate deploy` forma parte del pipeline. Prisma 8 RC cambia el flujo a `migration plan` y `db migrate`, todavía no estable ([aplicar migraciones](https://www.prisma.io/docs/orm/migrations/applying-a-migration)). |
-| Drizzle | `drizzle-kit generate` y `drizzle-kit migrate`; también el migrador programático ([migraciones](https://orm.drizzle.team/docs/migrations), [Drizzle Kit](https://orm.drizzle.team/docs/kit-overview)) | El comando se ejecuta como paso aparte; la alternativa `drizzle-kit push` no se propone para producción porque aplica el schema directamente. |
+| Drizzle | `drizzle-kit generate` y `drizzle-kit migrate`; también el migrador programático ([migraciones](https://orm.drizzle.team/docs/migrations), [Drizzle Kit](https://orm.drizzle.team/docs/kit-overview)) | El comando se ejecuta como paso aparte. `drizzle-kit push` aplica el schema directamente; su idoneidad para producción queda pendiente de evaluación. |
 
 Las tres opciones pueden ejecutarse en un contenedor one-off o en un job del pipeline, en línea con el factor XII. La decisión debe fijar explícitamente que la API y el Worker no ejecutan migraciones al arrancar.
 
@@ -83,7 +92,7 @@ Las tres opciones pueden ejecutarse en un contenedor one-off o en un job del pip
 | --- | --- | --- |
 | TypeORM | `TypeOrmModule.forRoot()` y `forFeature()`; inyección de `DataSource`, `EntityManager` y repositorios ([NestJS + TypeORM](https://docs.nestjs.com/data/typeorm)) | Las entidades son clases decoradas. Si se usan como modelo de dominio, el ORM queda acoplado. El adaptador debe mapear entidad ORM a OcrJob y mantener las entidades en infraestructura. |
 | Prisma | La guía oficial de NestJS muestra el cliente en un provider inyectable ([NestJS + Prisma](https://www.prisma.io/docs/guides/frameworks/nestjs)). No hay un módulo de NestJS mantenido por el equipo de NestJS como en TypeORM o Drizzle. | El cliente generado puede quedar confinado a infraestructura y el adaptador mapear a OcrJob. Prisma 7 es solo ESM y exige `"type": "module"` y configuración ESM en TypeScript ([upgrade a v7](https://www.prisma.io/docs/guides/upgrade-prisma-orm/v7)); el repositorio hoy usa Node16/CommonJS, así que adoptarlo implica un cambio de configuración de módulos. |
-| Drizzle | `@nestjs/drizzle` es un módulo oficial de NestJS con `DrizzleModule.forRoot()`, `forRootAsync()` e `InjectDrizzle()`; no hay paso `forFeature()` ([NestJS + Drizzle](https://docs.nestjs.com/data/drizzle)) | El schema se declara en TypeScript dentro de infraestructura y el adaptador mapea a OcrJob. Es el que menos construcciones impone al dominio. El módulo oficial está en versión 0.0.2 y la documentación de NestJS usa Drizzle v1 RC; la estabilidad de esa integración queda pendiente de spike. |
+| Drizzle | `@nestjs/drizzle` es un módulo oficial de NestJS con `DrizzleModule.forRoot()`, `forRootAsync()` e `InjectDrizzle()`; no hay paso `forFeature()` ([NestJS + Drizzle](https://docs.nestjs.com/data/drizzle)) | El schema se declara en TypeScript dentro de infraestructura y el adaptador mapea a OcrJob. El módulo oficial está en versión 0.0.2 y la documentación de NestJS usa Drizzle v1 RC; la estabilidad de esa integración queda pendiente de spike. |
 
 En las tres alternativas el puerto JobRepository puede mantenerse libre de ORM. La diferencia es el costo de configuración y la disciplina de mapeo, no una imposibilidad de diseño.
 
@@ -115,9 +124,9 @@ Cumple las transacciones y el mapeo de JSONB, UUID y enums. Su punto débil para
 
 ### Drizzle
 
-Cumple las transacciones, JSONB, UUID, enums y checks declarativos, y tiene un módulo oficial de NestJS. Es la opción que menos construcciones impone al dominio. El costo principal es que la línea 1.0 está en RC y el módulo de NestJS es muy joven; hay que decidir si se usa la estable 0.45.4 o se asume la 1.0 RC.
+Cumple las transacciones, JSONB, UUID, enums y checks declarativos, y tiene un módulo oficial de NestJS. El schema se declara en TypeScript dentro de infraestructura, sin imponer tipos del ORM al dominio. El costo principal es que la línea 1.0 está en RC y el módulo de NestJS es muy joven; hay que decidir si se usa la estable 0.45.4 o se asume la 1.0 RC.
 
-Ninguna alternativa se selecciona en este borrador. La comparación anterior no sustituye la confirmación del equipo ni el spike.
+La comparación anterior no sustituye la confirmación del equipo ni el spike.
 
 ## Consecuencias
 
