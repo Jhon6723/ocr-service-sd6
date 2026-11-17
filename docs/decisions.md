@@ -21,6 +21,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 | [ADR-0011](adr/0011-kong-gateway.md) | Kong Gateway en modo declarativo DB-less como gateway de borde de la Fase 2 | Propuesto | 2026-11-13 |
 | [ADR-0011](adr/0012-keycloak-idp-autenticacion-servicios.md) | Keycloak como IdP para la autenticación entre Paperless-ngx, ACL y OCR | Propuesto | 2026-11-15 |
 | [ADR-0013](adr/0013-emc-migracion-ocr.md) | Expand–Migrate–Contract con backfill selectivo para la transición OCR | Aceptado para diseño y ensayo; ejecución pendiente | 2026-11-15 |
+| [ADR-0014](adr/0014-orm-y-migraciones.md) | ORM y herramienta de migraciones para el servicio de OCR | Propuesto | 2026-11-17 |
 
 ## Contexto
 
