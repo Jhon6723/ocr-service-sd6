@@ -1,14 +1,33 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
 import * as amqp from 'amqplib';
 import type { JobPublisher } from '../../domain/ports/job-publisher.port';
 import type { JobQueuedMessage } from '../../domain/messages/job-queued.message';
 import type { OcrCompletedMessage } from '../../domain/messages/ocr-completed.message';
 
 @Injectable()
-export class AmqpJobPublisher implements JobPublisher {
+export class AmqpJobPublisher implements JobPublisher, OnApplicationShutdown {
     private readonly logger = new Logger(AmqpJobPublisher.name);
 
-    constructor(@Inject('AMQP_CONFIRM_CHANNEL') private readonly channel: amqp.ConfirmChannel) {}
+    constructor(
+        private readonly channel: amqp.ConfirmChannel,
+        private readonly connection?: amqp.ChannelModel,
+    ) {}
+
+    /**
+     * Crea un publisher con su propia conexion y canal de confirmacion.
+     * Canal dedicado: publicar y consumir en canales separados es la practica
+     * recomendada, y el confirm channel habilita publisher confirms.
+     */
+    static async connect(url: string): Promise<AmqpJobPublisher> {
+        const connection = await amqp.connect(url);
+        const channel = await connection.createConfirmChannel();
+        return new AmqpJobPublisher(channel, connection);
+    }
+
+    async onApplicationShutdown(): Promise<void> {
+        await this.channel.close().catch(() => undefined);
+        await this.connection?.close().catch(() => undefined);
+    }
 
     async publishJobQueued(message: JobQueuedMessage, attempt: number): Promise<void> {
         await this.publishToExchange('ocr.commands', 'ocr.job.queue', message, attempt);
