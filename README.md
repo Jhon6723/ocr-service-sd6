@@ -25,9 +25,12 @@ npm install
 | `npm run test:cov` | Ejecuta las pruebas unitarias con cobertura. |
 | `npm run typecheck` | Verifica tipos sin emitir archivos. |
 | `npm run test:e2e` | Ejecuta las pruebas e2e de la API. |
-| `npm run migration:run` | Aplica las migraciones pendientes. |
-| `npm run migration:revert` | Revierte la última migración aplicada. |
-| `npm run migration:show` | Muestra el estado de las migraciones. |
+| `npm run migration:run` | Aplica las migraciones pendientes con ts-node. |
+| `npm run migration:revert` | Revierte la última migración aplicada con ts-node. |
+| `npm run migration:show` | Muestra el estado de las migraciones con ts-node. |
+| `npm run migration:run:prod` | Aplica las migraciones desde `dist/`, sin devDependencies. |
+| `npm run migration:revert:prod` | Revierte la última migración desde `dist/`, sin devDependencies. |
+| `npm run migration:show:prod` | Muestra el estado desde `dist/`, sin devDependencies. |
 
 ## Base de datos y migraciones
 
@@ -45,13 +48,28 @@ El DataSource exige `DATABASE_URL`. Para el compose local:
 export DATABASE_URL=postgres://ocr:ocr@localhost:55432/ocr
 ```
 
-Comandos:
+### Desarrollo
+
+Con `ts-node` disponible (devDependencies):
 
 ```bash
 npm run migration:run
 npm run migration:revert
 npm run migration:show
 ```
+
+### Producción
+
+`npm run build` compila la API y el Worker en `dist/` y las migraciones en `dist/migrations/`. Los scripts de producción usan solo los archivos compilados y el binario `typeorm` (dependencia de producción), sin ts-node:
+
+```bash
+npm run build
+npm run migration:run:prod
+npm run migration:revert:prod
+npm run migration:show:prod
+```
+
+Una imagen que copie `dist/`, `package.json` y las dependencias de producción puede ejecutar `npm run migration:run:prod` como proceso administrativo aparte. La API y el Worker no ejecutan migraciones al arrancar porque `migrationsRun` sigue en `false`.
 
 `migration:run` crea `ocr_job`, `outbox_message` y `processed_message` en una base vacía. `migration:revert` elimina esas tablas. Para detener la base:
 

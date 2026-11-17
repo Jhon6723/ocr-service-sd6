@@ -8,11 +8,16 @@ if (!databaseUrl) {
   throw new Error('DATABASE_URL is required to run migrations');
 }
 
+const isCompiled = __filename.endsWith('.js');
+const migrationsDirectory = isCompiled
+  ? join(__dirname, '..', '..', 'migrations')
+  : join(__dirname, '..', '..', '..', 'migrations');
+
 export const AppDataSource = new DataSource({
   type: 'postgres',
   url: databaseUrl,
   entities: [],
-  migrations: [join(__dirname, '..', '..', '..', 'migrations', '*.{ts,js}')],
+  migrations: [join(migrationsDirectory, isCompiled ? '*.js' : '*.ts')],
   synchronize: false,
   migrationsRun: false,
 });

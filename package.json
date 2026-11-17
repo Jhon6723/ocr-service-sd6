@@ -4,7 +4,7 @@
   "private": true,
   "description": "OCR service scaffold with clean four-layer architecture, API, Worker and administrative entry points",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.migrations.json",
     "build:watch": "tsc -p tsconfig.build.json --watch",
     "start:api": "node dist/main.js",
     "start:worker": "node dist/worker/main.js",
@@ -17,7 +17,10 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "migration:run": "typeorm-ts-node-commonjs -d src/shared/config/data-source.ts migration:run",
     "migration:revert": "typeorm-ts-node-commonjs -d src/shared/config/data-source.ts migration:revert",
-    "migration:show": "typeorm-ts-node-commonjs -d src/shared/config/data-source.ts migration:show"
+    "migration:show": "typeorm-ts-node-commonjs -d src/shared/config/data-source.ts migration:show",
+    "migration:run:prod": "typeorm -d dist/shared/config/data-source.js migration:run",
+    "migration:revert:prod": "typeorm -d dist/shared/config/data-source.js migration:revert",
+    "migration:show:prod": "typeorm -d dist/shared/config/data-source.js migration:show"
   },
   "dependencies": {
     "@nestjs/common": "11.2.9",
