@@ -25,6 +25,45 @@ npm install
 | `npm run test:cov` | Ejecuta las pruebas unitarias con cobertura. |
 | `npm run typecheck` | Verifica tipos sin emitir archivos. |
 | `npm run test:e2e` | Ejecuta las pruebas e2e de la API. |
+| `npm run migration:run` | Aplica las migraciones pendientes. |
+| `npm run migration:revert` | Revierte la última migración aplicada. |
+| `npm run migration:show` | Muestra el estado de las migraciones. |
+
+## Base de datos y migraciones
+
+Las migraciones viven en `migrations/` y usan el DataSource de CLI en `src/shared/config/data-source.ts`. La configuración mantiene `synchronize` y `migrationsRun` en `false`: el esquema solo cambia por migraciones y la API o el Worker no las ejecutan al arrancar.
+
+La base local se levanta con el `docker-compose.yml` de la raíz:
+
+```bash
+docker compose up -d postgres
+```
+
+El DataSource exige `DATABASE_URL`. Para el compose local:
+
+```bash
+export DATABASE_URL=postgres://ocr:ocr@localhost:55432/ocr
+```
+
+Comandos:
+
+```bash
+npm run migration:run
+npm run migration:revert
+npm run migration:show
+```
+
+`migration:run` crea `ocr_job`, `outbox_message` y `processed_message` en una base vacía. `migration:revert` elimina esas tablas. Para detener la base:
+
+```bash
+docker compose down
+```
+
+Para eliminar también el volumen de datos:
+
+```bash
+docker compose down -v
+```
 
 ## Entradas
 
