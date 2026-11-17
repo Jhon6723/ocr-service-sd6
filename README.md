@@ -1,6 +1,6 @@
 # OCR Service
 
-Scaffold del servicio OCR con arquitectura de cuatro capas, entradas separadas para API, Worker y administración.
+Scaffold del servicio OCR con arquitectura de cuatro capas, entradas separadas para API, Worker, relay del outbox y administración.
 
 ## Requisitos
 
@@ -26,6 +26,7 @@ npm install
 | `npm run typecheck` | Verifica tipos sin emitir archivos. |
 | `npm run test:e2e` | Ejecuta las pruebas e2e de la API. |
 | `npm run test:integration` | Ejecuta las pruebas de integración contra PostgreSQL. |
+| `npm run start:relay` | Inicia el relay del outbox (requiere un publicador RabbitMQ real). |
 | `npm run migration:run` | Aplica las migraciones pendientes con ts-node. |
 | `npm run migration:revert` | Revierte la última migración aplicada con ts-node. |
 | `npm run migration:show` | Muestra el estado de las migraciones con ts-node. |
@@ -95,7 +96,7 @@ npm run migration:run
 npm run test:integration
 ```
 
-La prueba trunca `processed_message`, `outbox_message` y `ocr_job` antes de cada caso, por lo que no debe apuntar a una base con datos que se quieran conservar. Sin `DATABASE_URL`, el archivo de integración se omite y `npm test` no lo ejecuta.
+Las pruebas truncan `processed_message`, `outbox_message` y `ocr_job` antes de cada caso, por lo que no debe apuntar a una base con datos que se quieran conservar. Sin `DATABASE_URL`, el archivo de integración se omite y `npm test` no lo ejecuta.
 
 ## Entradas
 
@@ -155,6 +156,18 @@ npm run start:worker
 
 Inicializa el contexto de NestJS del Worker y registra el cierre ordenado ante `SIGINT` y `SIGTERM`. Todavía no consume RabbitMQ ni ejecuta trabajos OCR reales.
 
+### Relay del outbox
+
+```bash
+npm run start:relay
+```
+
+Proceso independiente que lee `outbox_message` en `PENDING` con `FOR UPDATE SKIP LOCKED`, procesa hasta `OUTBOX_RELAY_BATCH_SIZE` filas ordenadas por `created_at` y marca `PUBLISHED` con `published_at` solo cuando el publicador resuelve. El `messageId` es el `id` de la fila del outbox. Para `JobQueued`, el `attempt` es `ocr_job.attempts + 1`; el publicador real lo usará como `x-attempt` en #40. Si la publicación falla, incrementa `attempts` y deja la fila `PENDING`, o la marca `FAILED` cuando `attempts >= OUTBOX_RELAY_MAX_ATTEMPTS`. Un fallo detiene el lote; las filas restantes se reintentan en el siguiente polling.
+
+Variables con valores por defecto: `OUTBOX_RELAY_POLL_INTERVAL_MS=1000`, `OUTBOX_RELAY_BATCH_SIZE=10` y `OUTBOX_RELAY_MAX_ATTEMPTS=5`. Deben ser enteros positivos; un valor inválido impide el arranque. `DATABASE_URL` es obligatoria para este proceso.
+
+El relay está implementado contra el puerto `JobPublisher` y sus pruebas usan un doble. No hay publicador RabbitMQ real en este repositorio: `start:relay` falla al arrancar con un mensaje claro y la publicación real a RabbitMQ queda para #40. No se debe interpretar este proceso como entrega real al broker.
+
 ### Administración
 
 ```bash
@@ -176,13 +189,14 @@ El proyecto incluye:
 - `JobsController`, DTOs, mapeo de estados públicos y contrato HTTP OCR v1.
 - Módulo de composición con adaptadores in-memory de scaffold.
 - Persistencia PostgreSQL opcional de `ocr_job`, `outbox_message` y `processed_message` con TypeORM y transacciones, activa cuando `DATABASE_URL` está definida.
-- Entradas separadas para API, Worker y administración.
+- Relay del outbox con polling, `FOR UPDATE SKIP LOCKED`, reintentos acotados y entrada `start:relay` separada.
+- Entradas separadas para API, Worker, relay y administración.
 - Healthchecks básicos de la API.
 - Pruebas unitarias, arquitectónicas y e2e.
 
 Los adaptadores in-memory solo permiten ejecutar el scaffold: no son PostgreSQL, RabbitMQ, S3/MinIO ni un motor OCR real. El motor OCR temporal falla de forma controlada con `ENGINE_UNAVAILABLE`.
 
-Todavía no están implementados el relay del outbox hacia RabbitMQ, el consumidor real del Worker, S3/MinIO, Scribe.js, autenticación ni el consumidor de Search. El adaptador PostgreSQL no persiste el texto OCR, el número de páginas, los warnings ni el mensaje de error porque el esquema vigente no tiene columnas para ellos; `GET /result` sigue limitado al adaptador in-memory.
+Todavía no están implementados el publicador RabbitMQ real, el consumidor real del Worker, S3/MinIO, Scribe.js, autenticación ni el consumidor de Search. El relay del outbox usa un doble del puerto `JobPublisher` y `start:relay` falla al arrancar hasta que exista un publicador real. El adaptador PostgreSQL no persiste el texto OCR, el número de páginas, los warnings ni el mensaje de error porque el esquema vigente no tiene columnas para ellos; `GET /result` sigue limitado al adaptador in-memory. `maxAttempts` del job tampoco se persiste: el relay usa `outbox_message.attempts` y su propio máximo configurable, no el `maxAttempts` del job.
 
 ## Pruebas
 

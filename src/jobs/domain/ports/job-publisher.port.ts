@@ -3,8 +3,22 @@ import type { OcrCompletedMessage } from '../messages/ocr-completed.message';
 
 export const JOB_PUBLISHER = Symbol('JOB_PUBLISHER');
 
+export interface PublishJobQueuedOptions {
+  messageId: string;
+  attempt: number;
+}
+
+export interface PublishOcrCompletedOptions {
+  messageId: string;
+}
+
 export interface JobPublisher {
-  publishJobQueued(message: JobQueuedMessage, attempt: number): Promise<void>;
-  publishJobRetry(message: JobQueuedMessage, attempt: number): Promise<void>;
-  publishOcrCompleted(message: OcrCompletedMessage): Promise<void>;
+  publishJobQueued(
+    message: JobQueuedMessage,
+    options: PublishJobQueuedOptions,
+  ): Promise<void>;
+  publishOcrCompleted(
+    message: OcrCompletedMessage,
+    options: PublishOcrCompletedOptions,
+  ): Promise<void>;
 }
