@@ -1,7 +1,8 @@
 # ADR-0008: Circuit breaker en las llamadas remotas salientes de la ACL
 
-- Estado: Propuesto (pendiente de revisión del equipo; no implica aprobación del PO)
+- Estado: Aceptado
 - Fecha de registro: 2026-10-25
+- Fecha de aceptación: 2026-11-18 (implementado en acl-service con opossum, umbrales por variables de entorno ACL_CB_*)
 - Decisores: Equipo del capstone
 - Alcance: adaptadores de salida de la Capa Anticorrupción (ACL) que hacen llamadas remotas síncronas en la fase 1
 
@@ -56,8 +57,8 @@ Compromisos:
 
 ## Aspectos pendientes / Fuera de alcance
 
-- Umbrales concretos: número de fallos para abrir, duración de la apertura y estrategia de las sondas de half-open.
-- Confirmar la librería (opossum u otra compatible con el stack del ADR-0001).
+- Umbrales concretos resueltos en la implementación: porcentaje de fallos ACL_CB_ERROR_THRESHOLD_PCT (50 % por defecto), volumen mínimo ACL_CB_VOLUME_THRESHOLD (5 llamadas) y apertura ACL_CB_RESET_TIMEOUT_MS (30 000 ms por defecto).
+- Librería confirmada: opossum 10.x en acl-service; el timeout del breaker queda deshabilitado porque el presupuesto del parse lo gobierna el AbortSignal de cada llamada.
 - Extender el breaker al adaptador de búsqueda de la fase 2 si la ACL asume ese rol.
 
 ## Referencias
