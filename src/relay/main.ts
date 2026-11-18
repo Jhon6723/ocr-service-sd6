@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { OutboxRelay } from '../jobs/application/services/outbox-relay';
 import { validateOutboxRelayConfig } from '../shared/config/outbox-relay.config';
+import { validateRabbitMqConfig } from '../shared/config/rabbitmq.config';
 import { RelayModule } from './relay.module';
 
 async function bootstrap(): Promise<void> {
@@ -12,6 +13,7 @@ async function bootstrap(): Promise<void> {
   }
 
   validateOutboxRelayConfig();
+  validateRabbitMqConfig();
 
   const app = await NestFactory.createApplicationContext(RelayModule);
   const relay = app.get(OutboxRelay);
@@ -25,16 +27,25 @@ async function bootstrap(): Promise<void> {
     }
 
     shuttingDown = true;
-    await relay.stop();
-    await app.close();
+
+    try {
+      await relay.stop();
+    } finally {
+      await app.close();
+    }
   };
 
-  process.once('SIGINT', () => {
-    void shutdown();
-  });
-  process.once('SIGTERM', () => {
-    void shutdown();
-  });
+  const handleSignal = (): void => {
+    void shutdown().catch((error: unknown) => {
+      console.error(
+        error instanceof Error ? error.message : String(error),
+      );
+      process.exitCode = 1;
+    });
+  };
+
+  process.once('SIGINT', handleSignal);
+  process.once('SIGTERM', handleSignal);
 }
 
 bootstrap().catch((error: unknown) => {

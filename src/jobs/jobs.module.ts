@@ -6,11 +6,9 @@ import { GetJobResultUseCase } from './application/use-cases/get-job-result.use-
 import { GetJobStatusUseCase } from './application/use-cases/get-job-status.use-case';
 import { ProcessJobUseCase } from './application/use-cases/process-job.use-case';
 import { ARTIFACT_STORAGE } from './domain/ports/artifact-storage.port';
-import { JOB_PUBLISHER } from './domain/ports/job-publisher.port';
 import { JOB_REPOSITORY } from './domain/ports/job-repository.port';
 import { OCR_ENGINE } from './domain/ports/ocr-engine.port';
 import { InMemoryArtifactStorage } from './infrastructure/in-memory/in-memory-artifact-storage';
-import { InMemoryJobPublisher } from './infrastructure/in-memory/in-memory-job.publisher';
 import { InMemoryJobRepository } from './infrastructure/in-memory/in-memory-job.repository';
 import { UnavailableOcrEngine } from './infrastructure/in-memory/unavailable-ocr-engine';
 import { PostgresJobRepository } from './infrastructure/persistence/postgres/postgres-job.repository';
@@ -24,7 +22,6 @@ const databaseUrl = process.env.DATABASE_URL;
     : [],
   providers: [
     InMemoryJobRepository,
-    InMemoryJobPublisher,
     InMemoryArtifactStorage,
     UnavailableOcrEngine,
     {
@@ -40,10 +37,6 @@ const databaseUrl = process.env.DATABASE_URL;
         InMemoryJobRepository,
         { token: getDataSourceToken(), optional: true },
       ],
-    },
-    {
-      provide: JOB_PUBLISHER,
-      useExisting: InMemoryJobPublisher,
     },
     {
       provide: ARTIFACT_STORAGE,
@@ -91,7 +84,6 @@ const databaseUrl = process.env.DATABASE_URL;
     GetJobResultUseCase,
     ProcessJobUseCase,
     JOB_REPOSITORY,
-    JOB_PUBLISHER,
     ARTIFACT_STORAGE,
     OCR_ENGINE,
   ],

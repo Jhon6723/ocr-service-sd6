@@ -5,8 +5,10 @@ import { OutboxRelay } from '../jobs/application/services/outbox-relay';
 import type { JobPublisher } from '../jobs/domain/ports/job-publisher.port';
 import { OUTBOX_STORE } from '../jobs/domain/ports/outbox-store.port';
 import type { OutboxStore } from '../jobs/domain/ports/outbox-store.port';
+import { AmqpJobPublisher } from '../jobs/infrastructure/amqp/amqp-job.publisher';
 import { PostgresOutboxStore } from '../jobs/infrastructure/persistence/postgres/postgres-outbox.store';
 import { JobsModule } from '../jobs/jobs.module';
+import { validateRabbitMqConfig } from '../shared/config/rabbitmq.config';
 import { validateOutboxRelayConfig } from '../shared/config/outbox-relay.config';
 
 export const OUTBOX_RELAY_PUBLISHER = Symbol('OUTBOX_RELAY_PUBLISHER');
@@ -27,9 +29,11 @@ export const OUTBOX_RELAY_PUBLISHER = Symbol('OUTBOX_RELAY_PUBLISHER');
     },
     {
       provide: OUTBOX_RELAY_PUBLISHER,
-      useFactory: (): JobPublisher => {
-        throw new Error(
-          'No RabbitMQ job publisher is configured; real publication is tracked in #40',
+      useFactory: async (): Promise<JobPublisher> => {
+        const config = validateRabbitMqConfig();
+        return AmqpJobPublisher.connect(
+          config.url,
+          config.publishTimeoutMs,
         );
       },
     },
