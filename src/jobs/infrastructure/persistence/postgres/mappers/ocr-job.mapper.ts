@@ -8,10 +8,16 @@ export function toOcrJobPersistence(job: OcrJob): OcrJobEntity {
     throw new Error('OcrJob artifactRef is required for persistence');
   }
 
+  const result = job.result;
+
   return {
     id: job.id,
     artifactRef: job.artifactRef,
     resultRef: job.resultRef,
+    resultText: result?.text ?? null,
+    resultPageCount: result?.pageCount ?? null,
+    resultWarnings: result ? [...result.warnings] : null,
+    errorMessage: job.errorMessage,
     status: job.status,
     attempts: job.attempts,
     errorCode: job.errorCode,
@@ -25,15 +31,28 @@ export function toOcrJobPersistence(job: OcrJob): OcrJobEntity {
 }
 
 export function toOcrJob(row: OcrJobEntity): OcrJob {
+  const result =
+    row.resultRef !== null &&
+    row.resultText !== null &&
+    row.resultPageCount !== null &&
+    row.resultWarnings !== null
+      ? {
+          resultRef: row.resultRef,
+          text: row.resultText,
+          pageCount: row.resultPageCount,
+          warnings: row.resultWarnings,
+        }
+      : null;
+
   return OcrJob.restore({
     id: row.id,
     status: row.status as JobStatus,
     attempts: row.attempts,
     artifactRef: row.artifactRef,
     resultRef: row.resultRef,
-    result: null,
+    result,
     errorCode: row.errorCode as OcrErrorCode | null,
-    errorMessage: null,
+    errorMessage: row.errorMessage,
     options: row.options,
     externalReference: row.externalReference,
     correlationId: row.correlationId,

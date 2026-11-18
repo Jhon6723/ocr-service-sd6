@@ -11,6 +11,18 @@ export class OcrJobEntity {
   @Column({ name: 'result_ref', type: 'text', nullable: true })
   resultRef!: string | null;
 
+  @Column({ name: 'result_text', type: 'text', nullable: true })
+  resultText!: string | null;
+
+  @Column({ name: 'result_page_count', type: 'integer', nullable: true })
+  resultPageCount!: number | null;
+
+  @Column({ name: 'result_warnings', type: 'jsonb', nullable: true })
+  resultWarnings!: string[] | null;
+
+  @Column({ name: 'error_message', type: 'text', nullable: true })
+  errorMessage!: string | null;
+
   @Column({ type: 'text' })
   status!: string;
 
