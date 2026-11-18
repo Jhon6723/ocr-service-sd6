@@ -37,7 +37,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 
 - Actualización 2026-11-10: se acepta la opción B de despliegue de la ACL y se hace explícita la frontera de repositorios en [ADR-0007](adr/0007-acl-servicio-repositorio-independiente.md). La ACL vive en el proyecto independiente acl-service, con dependencias, imagen y pipeline propios; paperless-legacy contiene el plugin delgado y ocr-service conserva API y Worker OCR. No se permiten imports de internals entre ACL y OCR; la compatibilidad se comprueba sobre el contrato HTTP v1. Se corrige la ambigüedad del backlog #38 y del contexto del workspace. Tener el mismo lenguaje no es una razón para compartir codebase. La decisión está aceptada; la implementación definitiva sigue pendiente.
 
-- Actualización 2026-11-15: el spike validó Keycloak 26.8.2 como IdP para la autenticación entre servicios mediante OAuth 2.0 Client Credentials. El plugin de Paperless-ngx usa el scope `acl` y la audience `acl-api`. La ACL usa el scope `ocr` y la audience `ocr-api`. El identificador del legado viaja en `external_reference` para trazabilidad. La propuesta de adopción se registra en el [ADR-0011](adr/0011-keycloak-idp-autenticacion-servicios.md).
+- Actualización 2026-11-15: el spike validó Keycloak 26.8.2 como IdP para la autenticación entre servicios mediante OAuth 2.0 Client Credentials. El plugin de Paperless-ngx usa el scope `acl` y la audience `acl-api`. La ACL usa el scope `ocr` y la audience `ocr-api`. El identificador del legado viaja en `external_reference` para trazabilidad. La propuesta de adopción se registra en el [ADR-0011](adr/0012-keycloak-idp-autenticacion-servicios.md).
 
 ## Temas aún pendientes (candidatos, no decididos)
 
