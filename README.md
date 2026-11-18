@@ -158,9 +158,9 @@ Inicia la aplicación HTTP de NestJS. El puerto se toma de `PORT`; si no está d
 Healthchecks:
 
 - `GET /health/live` responde `200` con `{ "status": "ok" }`.
-- `GET /health/ready` responde `200` con `{ "status": "ok" }`.
+- `GET /health/ready` responde `200` con `{ "status": "ok" }` cuando las dependencias con sonda responden; hoy verifica la conectividad del object storage cuando `S3_ENDPOINT` está configurado (HeadBucket). Si el almacenamiento no responde devuelve `503` con el detalle de la dependencia.
 
-Ambos comprueban únicamente que la aplicación está iniciada. No verifican PostgreSQL, RabbitMQ, S3 ni otras dependencias externas.
+`/health/live` comprueba únicamente que la aplicación está iniciada; no verifica PostgreSQL ni RabbitMQ.
 
 Endpoints OCR:
 
@@ -218,13 +218,27 @@ curl -i http://localhost:3000/v1/ocr/jobs/<job-id> \
   -H "Authorization: Bearer $TOKEN"
 ```
 
+#### Object storage S3-compatible (ADR-0009)
+
+El almacenamiento de binarios sigue el patrón claim check: la ACL sube el documento de entrada y el contrato transporta solo artifact_ref; el worker descarga por referencia y sube el PDF buscable como outputs/{job_id}/archive.pdf. Con S3_ENDPOINT configurado se enlaza el adaptador S3 real (@aws-sdk/client-s3); sin él se mantiene el adaptador in-memory para pruebas y desarrollo sin contenedor.
+
+| Variable | Descripción |
+| --- | --- |
+| `S3_ENDPOINT` | Endpoint S3, por ejemplo `http://localhost:9000` para el MinIO del compose. |
+| `S3_BUCKET` | Bucket compartido de artefactos; el compose lo crea como `ocr-artifacts`. |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | Credenciales del almacenamiento. |
+| `S3_REGION` | Región de firma; por defecto `us-east-1` (MinIO la ignora). |
+| `S3_FORCE_PATH_STYLE` | Direccionamiento path-style para almacenes autoalojados; por defecto `true`. Usar `false` con S3 gestionado virtual-hosted. |
+
+El compose levanta MinIO en los puertos 9000 (API) y 9001 (consola) con credenciales minioadmin/minioadmin por defecto, configurables vía `S3_ACCESS_KEY`/`S3_SECRET_KEY`. Como MinIO dejó de publicar imágenes oficiales, se usa la compilación comunitaria ghcr.io/coollabsio/minio fijada a RELEASE.2025-10-15T17-29-55Z; el servicio minio-init crea el bucket automáticamente con mc.
+
 ### Worker
 
 ```bash
 npm run start:worker
 ```
 
-Inicializa el contexto de NestJS del Worker, valida `RABBITMQ_URL`, declara la topología AMQP y consume `ocr.jobs.queue` con `prefetch=1` y ACK/NACK manual. Ante `SIGINT` o `SIGTERM` cancela el consumidor, espera el trabajo en curso y cierra el canal y la conexión. El motor OCR y el almacenamiento siguen siendo adaptadores in-memory del scaffold: el consumidor ejecuta `ProcessJobUseCase`, pero todavía no hay Scribe.js, S3/MinIO ni OCR real.
+Inicializa el contexto de NestJS del Worker, valida `RABBITMQ_URL`, declara la topología AMQP y consume `ocr.jobs.queue` con `prefetch=1` y ACK/NACK manual. Ante `SIGINT` o `SIGTERM` cancela el consumidor, espera el trabajo en curso y cierra el canal y la conexión. Con `OCR_ENGINE=scribe` el consumidor ejecuta Scribe.js en un proceso hijo aislado; sin la variable se usa el adaptador UnavailableOcrEngine que falla controlado. El almacenamiento sigue la misma selección por entorno: S3 real con `S3_ENDPOINT` o el adaptador in-memory del scaffold.
 
 ### Relay del outbox
 
@@ -265,13 +279,13 @@ El proyecto incluye:
 - Healthchecks básicos de la API.
 - Pruebas unitarias, arquitectónicas y e2e.
 
-Los adaptadores in-memory solo permiten ejecutar el scaffold de la API: no son PostgreSQL, S3/MinIO ni un motor OCR real. El motor OCR temporal falla de forma controlada con `ENGINE_UNAVAILABLE`; la mensajería usa RabbitMQ cuando se configura `RABBITMQ_URL` en el Worker o el relay.
+Los adaptadores in-memory solo sirven para pruebas y para ejecutar el scaffold sin infraestructura: los caminos reales se seleccionan por entorno — PostgreSQL con DATABASE_URL, RabbitMQ con RABBITMQ_URL, S3-compatible con S3_ENDPOINT y Scribe.js con OCR_ENGINE=scribe. Sin esas variables el motor temporal falla de forma controlada con ENGINE_UNAVAILABLE.
 
-El Worker consume mensajes reales y ejecuta `ProcessJobUseCase`, pero el motor OCR (`UnavailableOcrEngine`) y el almacenamiento (`InMemoryArtifactStorage`) siguen siendo adaptadores de scaffold; no hay Scribe.js, S3/MinIO, autenticación ni consumidor de Search. La integración AMQP cubre topología, confirms, enrutamiento de reintento, deduplicación y cierre ordenado.
+El Worker consume mensajes reales y ejecuta `ProcessJobUseCase` con los adaptadores seleccionados por entorno; falta únicamente el consumidor de Search. La integración AMQP cubre topología, confirms, enrutamiento de reintento, deduplicación y cierre ordenado.
 
 Quedan NO verificados: la caída y recuperación real del contenedor RabbitMQ con worker y relay en ejecución, el timeout de confirmación con un broker que acepta la conexión pero deja de confirmar, el crash del relay después de confirmar y antes de marcar `PUBLISHED`, y el consumidor de Search. No hay reconexión automática ni `amqp-connection-manager`; si el broker cae, hay que reiniciar el proceso bajo supervisión.
 
-El adaptador PostgreSQL no persiste el texto OCR, el número de páginas, los warnings ni el mensaje de error porque el esquema vigente no tiene columnas para ellos; `GET /result` sigue limitado al adaptador in-memory. `maxAttempts` del job tampoco se persiste: el relay usa `outbox_message.attempts` y su propio máximo configurable, no el `maxAttempts` del job.
+`maxAttempts` del job no se persiste: el relay usa `outbox_message.attempts` y su propio máximo configurable, no el `maxAttempts` del job.
 
 ## Pruebas
 

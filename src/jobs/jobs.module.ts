@@ -14,9 +14,12 @@ import { UnavailableOcrEngine } from './infrastructure/in-memory/unavailable-ocr
 import { ScribeOcrEngine } from './infrastructure/ocr/scribe-ocr.engine';
 import type { OcrEngine } from './domain/ports/ocr-engine.port';
 import { PostgresJobRepository } from './infrastructure/persistence/postgres/postgres-job.repository';
+import { S3ArtifactStorage } from './infrastructure/storage/s3-artifact-storage';
 import { buildDataSourceOptions } from '../shared/config/database-options';
+import { validateStorageConfig } from '../shared/config/storage.config';
 
 const databaseUrl = process.env.DATABASE_URL;
+const storageConfig = validateStorageConfig();
 
 @Module({
   imports: databaseUrl
@@ -41,8 +44,12 @@ const databaseUrl = process.env.DATABASE_URL;
       ],
     },
     {
+      // ADR-0009: S3-compatible claim check when S3_ENDPOINT is configured;
+      // the in-memory adapter stays for tests and dev without object storage.
       provide: ARTIFACT_STORAGE,
-      useExisting: InMemoryArtifactStorage,
+      useFactory: (inMemory: InMemoryArtifactStorage) =>
+        storageConfig ? new S3ArtifactStorage(storageConfig) : inMemory,
+      inject: [InMemoryArtifactStorage],
     },
     {
       // Engine selection: Scribe.js runs in an isolated ESM child process and

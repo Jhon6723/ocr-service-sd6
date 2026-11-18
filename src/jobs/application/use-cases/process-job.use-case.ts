@@ -139,6 +139,7 @@ export class ProcessJobUseCase {
         const resultRef = await this.artifactStorage.put(
           engineResult.searchablePdf,
           'application/pdf',
+          `outputs/${job.id}/archive.pdf`,
         );
 
         job.markSucceeded({
