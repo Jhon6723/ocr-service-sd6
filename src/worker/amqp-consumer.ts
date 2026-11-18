@@ -7,9 +7,13 @@ import {
   Optional,
 } from '@nestjs/common';
 import * as amqp from 'amqplib';
+import { JobNotFoundError } from '../jobs/application/errors/job-not-found.error';
+import { JobNotProcessableError } from '../jobs/application/errors/job-not-processable.error';
+import type { ProcessJobCommand } from '../jobs/application/use-cases/process-job.use-case';
 import { ProcessJobUseCase } from '../jobs/application/use-cases/process-job.use-case';
 import { AMQP_TOPOLOGY } from '../jobs/infrastructure/amqp/amqp-topology';
 import { AmqpTopologyInitializer } from '../jobs/infrastructure/amqp/amqp-topology.initializer';
+import { PoisonMessageError } from './poison-message.error';
 
 @Injectable()
 export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
@@ -80,75 +84,136 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
   }
 
   private async handleMessage(msg: amqp.ConsumeMessage): Promise<void> {
+    let command: ProcessJobCommand;
+
     try {
-      const content = JSON.parse(msg.content.toString()) as {
-        job_id?: unknown;
-      };
-      const jobId = content.job_id;
-
-      if (typeof jobId !== 'string' || jobId.trim().length === 0) {
-        throw new Error('AMQP message is missing a valid job_id');
-      }
-
-      const messageId = msg.properties.messageId;
-
-      if (!messageId) {
-        throw new Error('AMQP message is missing messageId');
-      }
-
-      const attempt = this.readAttempt(
-        msg.properties.headers?.['x-attempt'],
+      command = this.parseMessage(msg);
+    } catch (error) {
+      this.logger.error(
+        `Rejecting unprocessable message: ${(error as Error).message}`,
       );
+      this.channel.nack(msg, false, false);
+      return;
+    }
 
+    try {
       this.logger.log(
-        `Processing job ${jobId} (attempt ${attempt}, messageId ${messageId})`,
+        `Processing job ${command.jobId} (attempt ${command.attempt}, messageId ${command.messageId})`,
       );
 
-      const result = await this.processJobUseCase.execute({
-        jobId,
-        attempt,
-        messageId,
-      });
+      const result = await this.processJobUseCase.execute(command);
 
       switch (result.outcome) {
         case 'succeeded':
         case 'already_succeeded':
           this.channel.ack(msg);
           this.logger.log(
-            `Job ${jobId} ${result.outcome} and acknowledged.`,
+            `Job ${command.jobId} ${result.outcome} and acknowledged.`,
           );
           break;
         case 'retry':
           this.channel.ack(msg);
           this.logger.warn(
-            `Job ${jobId} had a transient failure; the outbox row is committed and the relay will publish the retry.`,
+            `Job ${command.jobId} had a transient failure; the outbox row is committed and the relay will publish the retry.`,
           );
           break;
         case 'duplicate':
           this.channel.ack(msg);
           this.logger.warn(
-            `Duplicate messageId ${messageId} for job ${jobId}; acknowledged without rerunning OCR.`,
+            `Duplicate messageId ${command.messageId} for job ${command.jobId}; acknowledged without rerunning OCR.`,
           );
           break;
         case 'failed':
           this.channel.nack(msg, false, false);
           this.logger.error(
-            `Job ${jobId} failed permanently; nacked to the DLQ.`,
+            `Job ${command.jobId} failed permanently; nacked to the DLQ.`,
           );
           break;
         case 'dead_lettered':
           this.channel.nack(msg, false, false);
           this.logger.error(
-            `Job ${jobId} exhausted its attempts; nacked to the DLQ.`,
+            `Job ${command.jobId} exhausted its attempts; nacked to the DLQ.`,
           );
           break;
       }
     } catch (error) {
+      if (
+        error instanceof JobNotFoundError ||
+        error instanceof JobNotProcessableError
+      ) {
+        this.channel.nack(msg, false, false);
+        this.logger.error(
+          `Message for job ${command.jobId} rejected permanently: ${error.message}`,
+        );
+        return;
+      }
+
       this.logger.error(
-        `Unexpected error consuming message: ${(error as Error).message}`,
+        `Unexpected error processing job ${command.jobId}; message sent to the retry queue for backoff: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
       );
-      this.channel.nack(msg, false, false);
+      this.retryWithBackoff(msg);
     }
+  }
+
+  private retryWithBackoff(msg: amqp.ConsumeMessage): void {
+    try {
+      this.channel.sendToQueue(AMQP_TOPOLOGY.retryQueue, msg.content, {
+        persistent: true,
+        contentType: msg.properties.contentType,
+        contentEncoding: msg.properties.contentEncoding,
+        messageId: msg.properties.messageId,
+        correlationId: msg.properties.correlationId,
+        type: msg.properties.type,
+        headers: msg.properties.headers,
+        timestamp: msg.properties.timestamp,
+      });
+      this.channel.ack(msg);
+    } catch (error) {
+      // Sin el ack el broker reentrega el mensaje original al recuperarse la
+      // conexión; si la republicación ya llegó, la deduplicación por
+      // messageId absorbe el duplicado.
+      this.logger.error(
+        `Failed to republish message to the retry queue: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  private parseMessage(msg: amqp.ConsumeMessage): ProcessJobCommand {
+    let content: unknown;
+
+    try {
+      content = JSON.parse(msg.content.toString());
+    } catch {
+      throw new PoisonMessageError('AMQP message body is not valid JSON');
+    }
+
+    if (typeof content !== 'object' || content === null) {
+      throw new PoisonMessageError('AMQP message body must be a JSON object');
+    }
+
+    const jobId = (content as { job_id?: unknown }).job_id;
+
+    if (typeof jobId !== 'string' || jobId.trim().length === 0) {
+      throw new PoisonMessageError(
+        'AMQP message is missing a valid job_id',
+      );
+    }
+
+    const messageId = msg.properties.messageId;
+
+    if (typeof messageId !== 'string' || messageId.trim().length === 0) {
+      throw new PoisonMessageError('AMQP message is missing messageId');
+    }
+
+    return {
+      jobId: jobId.trim(),
+      messageId,
+      attempt: this.readAttempt(msg.properties.headers?.['x-attempt']),
+    };
   }
 
   private readAttempt(value: unknown): number {
@@ -159,7 +224,9 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
     const attempt = typeof value === 'number' ? value : Number(value);
 
     if (!Number.isInteger(attempt) || attempt < 1) {
-      throw new Error('AMQP message has an invalid x-attempt header');
+      throw new PoisonMessageError(
+        'AMQP message has an invalid x-attempt header',
+      );
     }
 
     return attempt;

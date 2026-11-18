@@ -1,4 +1,6 @@
 import type * as amqp from 'amqplib';
+import { JobNotFoundError } from '../jobs/application/errors/job-not-found.error';
+import { JobNotProcessableError } from '../jobs/application/errors/job-not-processable.error';
 import type { ProcessJobResult, ProcessJobUseCase } from '../jobs/application/use-cases/process-job.use-case';
 import { JobStatus } from '../jobs/domain/enums/job-status.enum';
 import type { AmqpTopologyInitializer } from '../jobs/infrastructure/amqp/amqp-topology.initializer';
@@ -9,6 +11,7 @@ class FakeChannel {
   readonly prefetch = jest.fn().mockResolvedValue(undefined);
   readonly ack = jest.fn();
   readonly nack = jest.fn();
+  readonly sendToQueue = jest.fn().mockReturnValue(true);
   readonly cancel = jest.fn().mockResolvedValue(undefined);
   readonly close = jest.fn().mockResolvedValue(undefined);
   readonly consume = jest.fn(
@@ -191,6 +194,80 @@ describe('AmqpConsumer', () => {
 
     expect(execute).not.toHaveBeenCalled();
     expect(channel.nack).toHaveBeenCalledWith(message, false, false);
+  });
+
+  it('dead-letters malformed JSON bodies without executing', async () => {
+    const { consumer, channel, execute } = createConsumer();
+    await consumer.startConsuming();
+
+    const message = createMessage();
+    message.content = Buffer.from('not-json');
+    channel.deliver(message);
+    await flush();
+
+    expect(execute).not.toHaveBeenCalled();
+    expect(channel.nack).toHaveBeenCalledWith(message, false, false);
+  });
+
+  it.each([
+    new JobNotFoundError('job-1'),
+    new JobNotProcessableError('job-1', JobStatus.DeadLettered),
+  ])(
+    'dead-letters domain errors from the use case: %s',
+    async (rejection) => {
+      const { consumer, channel, execute } = createConsumer();
+      execute.mockRejectedValue(rejection);
+      await consumer.startConsuming();
+
+      const message = createMessage();
+      channel.deliver(message);
+      await flush();
+
+      expect(channel.nack).toHaveBeenCalledWith(message, false, false);
+      expect(channel.ack).not.toHaveBeenCalled();
+    },
+  );
+
+  it('sends the message to the retry queue when the use case fails unexpectedly', async () => {
+    const { consumer, channel, execute } = createConsumer();
+    execute.mockRejectedValue(new Error('connection to PostgreSQL failed'));
+    await consumer.startConsuming();
+
+    const message = createMessage(undefined, {
+      messageId: 'message-1',
+      correlationId: 'correlation-1',
+      headers: { 'x-attempt': 2 },
+    });
+    channel.deliver(message);
+    await flush();
+
+    expect(channel.sendToQueue).toHaveBeenCalledWith(
+      AMQP_TOPOLOGY.retryQueue,
+      message.content,
+      expect.objectContaining({
+        persistent: true,
+        messageId: 'message-1',
+        correlationId: 'correlation-1',
+        headers: { 'x-attempt': 2 },
+      }),
+    );
+    expect(channel.ack).toHaveBeenCalledWith(message);
+    expect(channel.nack).not.toHaveBeenCalled();
+  });
+
+  it('leaves the message unacked when the retry republish fails', async () => {
+    const { consumer, channel, execute } = createConsumer();
+    execute.mockRejectedValue(new Error('database is unreachable'));
+    channel.sendToQueue.mockImplementation(() => {
+      throw new Error('channel is closed');
+    });
+    await consumer.startConsuming();
+
+    channel.deliver(createMessage());
+    await flush();
+
+    expect(channel.ack).not.toHaveBeenCalled();
+    expect(channel.nack).not.toHaveBeenCalled();
   });
 
   it('cancels the consumer, waits for the in-flight job and closes AMQP', async () => {
