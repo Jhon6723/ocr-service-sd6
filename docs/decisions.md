@@ -15,7 +15,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 | [ADR-0005](adr/0005-scribe-js-motor-ocr.md) | Scribe.js como motor de OCR del servicio | Aceptado | 2026-10-13 |
 | [ADR-0006](adr/0006-rabbitmq.md) | RabbitMQ como broker de mensajería del servicio de OCR | Aceptado | 2026-10-13 |
 | [ADR-0007](adr/0007-acl-servicio-repositorio-independiente.md) | ACL NestJS en repositorio independiente y plugin delgado en Paperless-ngx | Aceptado | 2026-11-10 |
-| [ADR-0008](adr/0008-circuit-breaker-acl.md) | Circuit breaker en las llamadas remotas salientes de la ACL | Propuesto | 2026-10-25 |
+| [ADR-0008](adr/0008-circuit-breaker-acl.md) | Circuit breaker en las llamadas remotas salientes de la ACL | Aceptado | 2026-11-18 |
 | [ADR-0009](adr/0009-object-storage-s3.md) | Object storage S3-compatible para binarios y artefactos del servicio de OCR | Propuesto | 2026-11-03 |
 | [ADR-0010](adr/0010-elasticsearch-motor-busqueda.md) | Elasticsearch como motor de base de datos del Microservicio de Búsqueda | Aceptado | 2026-11-08 |
 | [ADR-0011](adr/0011-kong-gateway.md) | Kong Gateway en modo declarativo DB-less como gateway de borde de la Fase 2 | Propuesto | 2026-11-13 |
@@ -41,13 +41,13 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 
 ## Temas aún pendientes (candidatos, no decididos)
 
-- La estrategia EMC de #53 queda registrada en [ADR-0013](adr/0013-emc-migracion-ocr.md) por solicitud de Jhon Rivera. No se adopta escritura dual por defecto ni se migra toda la DB de Paperless. Siguen pendientes el ensayo integral, el contrato de artefactos, la recuperación de creaciones HTTP ambiguas, los umbrales calibrados y la autorización de corte. La decisión no acepta ADR-0008/0009 ni acredita una migración ejecutada.
+- La estrategia EMC de #53 queda registrada en [ADR-0013](adr/0013-emc-migracion-ocr.md) por solicitud de Jhon Rivera. No se adopta escritura dual por defecto ni se migra toda la DB de Paperless. Siguen pendientes el ensayo integral, el contrato de artefactos, la recuperación de creaciones HTTP ambiguas, los umbrales calibrados y la autorización de corte. La decisión no acepta ADR-0009 ni acredita una migración ejecutada.
 
 - Licencia del repositorio del servicio de OCR: Scribe.js es AGPL-3.0, por lo que el servicio debe publicarse bajo AGPL-3.0 o una licencia compatible. Debe decidirse antes de publicar o desplegar el servicio.
 - Confirmación del PO sobre Scribe.js frente a la restricción de no reutilizar tecnologías del legado.
 - ORM y framework de migraciones.
 - Adaptador cloud secundario de OCR (Google Cloud Vision) y política de fallback.
-- Estrategia de mitigación de errores (reintentos, DLQ, idempotencia, outbox, circuit breaker). El circuit breaker en la ACL quedó propuesto en [ADR-0008](adr/0008-circuit-breaker-acl.md); el resto de la estrategia sigue abierto.
+- Estrategia de mitigación de errores (reintentos, DLQ, idempotencia, outbox, circuit breaker). El circuit breaker en la ACL quedó aceptado en [ADR-0008](adr/0008-circuit-breaker-acl.md) e implementado en acl-service con opossum; el resto de la estrategia sigue abierto.
 - Revisión del ADR-0011 e integración de Keycloak en el plugin, la ACL y la API OCR. Queda por definir la autorización por job sobre los resultados.
 - Proveedor de object storage para binarios y artefactos. Propuesta registrada en [ADR-0009](adr/0009-object-storage-s3.md) (MinIO en desarrollo, S3 gestionado en despliegue, acceso por puerto ArtifactStorage), pendiente de revisión del equipo.
 - Configuración declarativa y ADR de Kong Gateway para la fase 2. El equipo eligió Kong Gateway sobre NGINX y Traefik (ver [`api-gateway-fase2.md`](./api-gateway-fase2.md)). El spike DB-less y la validación de plugins están en el [ADR-0011](adr/0011-kong-gateway.md) y en [`../pocs/kong-poc/`](../pocs/kong-poc/README.md); la decisión sigue Propuesta y pendiente de aceptación, integración con Keycloak real, rotación de claves, validación de audience en el borde y política de rate limiting multi-réplica.
