@@ -13,6 +13,49 @@ Scaffold del servicio OCR con arquitectura de cuatro capas, entradas separadas p
 npm install
 ```
 
+## Stack completo con Docker Compose
+
+El `docker-compose.yml` raíz levanta PostgreSQL, RabbitMQ, Keycloak, el almacenamiento S3-compatible, la ACL, Paperless-ngx, Kong, la API OCR, el relay y el Worker. Las variables de entorno de desarrollo están documentadas en [`.env.example`](.env.example); cópielo a `.env` antes de cambiar valores:
+
+```bash
+cp .env.example .env
+```
+
+Arranque con las imágenes indicadas en `ACL_IMAGE` y `PAPERLESS_IMAGE`:
+
+```bash
+docker compose up -d --wait
+```
+
+Arranque con las imágenes locales construidas desde los repositorios hermanos `../acl-service` y `../paperless-legacy`:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local-build.yml up -d --build --wait
+```
+
+Para detener el stack:
+
+```bash
+docker compose down
+```
+
+Los valores por defecto son de desarrollo (credenciales de Keycloak, PostgreSQL, RabbitMQ y MinIO/Silo). No use secretos reales en `.env` ni en el repositorio. El bucket S3-compatible se crea con el job `minio-init`; la API y el Worker esperan a que termine.
+
+### Escalado del Worker
+
+`ocr-worker` no publica puertos al host ni fija `container_name`, así que puede escalarse sin cambios:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local-build.yml up -d --scale ocr-worker=2 --wait
+docker compose ps
+```
+
+Cada réplica declara `ocr.jobs.queue` con `prefetch=1` y emite logs JSON con `service=ocr-worker`; el nombre del contenedor distingue las réplicas. La verificación automatizada crea varios jobs, confirma que ambas réplicas procesaron al menos uno y vuelve a dejar una réplica (use `KEEP_SCALE=1` para conservar dos):
+
+```bash
+npm run verify:scaling
+```
+
 ## Scripts
 
 | Comando | Descripción |
@@ -25,7 +68,10 @@ npm install
 | `npm run test:cov` | Ejecuta las pruebas unitarias con cobertura. |
 | `npm run typecheck` | Verifica tipos sin emitir archivos. |
 | `npm run test:e2e` | Ejecuta las pruebas e2e de la API. |
+| `npm run test:e2e:compose` | Levanta el stack Compose y ejecuta la suite E2E contra los contenedores reales. |
 | `npm run test:integration` | Ejecuta las pruebas de integración contra PostgreSQL y RabbitMQ. |
+| `npm run verify:logs` | Verifica el correlation_id de punta a punta en API, relay y Worker. |
+| `npm run verify:scaling` | Escala el Worker a 2 réplicas y verifica que ambas consumen de `ocr.jobs.queue`. |
 | `npm run start:relay` | Inicia el relay del outbox con el publicador RabbitMQ. |
 | `npm run migration:run` | Aplica las migraciones pendientes con ts-node. |
 | `npm run migration:revert` | Revierte la última migración aplicada con ts-node. |
@@ -238,7 +284,7 @@ El compose levanta MinIO en los puertos 9000 (API) y 9001 (consola) con credenci
 npm run start:worker
 ```
 
-Inicializa el contexto de NestJS del Worker, valida `RABBITMQ_URL`, declara la topología AMQP y consume `ocr.jobs.queue` con `prefetch=1` y ACK/NACK manual. Los errores inesperados durante el procesamiento (p. ej. una caída temporal de PostgreSQL) republican el mensaje en `ocr.jobs.retry.queue` para su reintento con backoff; los mensajes con formato inválido o cuyo job no existe o no es procesable se envían a la DLQ. Ante `SIGINT` o `SIGTERM` cancela el consumidor, espera el trabajo en curso y cierra el canal y la conexión. Con `OCR_ENGINE=scribe` el consumidor ejecuta Scribe.js en un proceso hijo aislado; sin la variable se usa el adaptador UnavailableOcrEngine que falla controlado. El almacenamiento sigue la misma selección por entorno: S3 real con `S3_ENDPOINT` o el adaptador in-memory del scaffold.
+Inicializa el contexto de NestJS del Worker, valida `RABBITMQ_URL`, declara la topología AMQP y consume `ocr.jobs.queue` con `prefetch=1` y ACK/NACK manual. Los errores inesperados durante el procesamiento (p. ej. una caída temporal de PostgreSQL) republican el mensaje en `ocr.jobs.retry.queue` para su reintento con backoff; los mensajes con formato inválido o cuyo job no existe o no es procesable se envían a la DLQ. Ante `SIGINT` o `SIGTERM` cancela el consumidor, espera el trabajo en curso y cierra el canal y la conexión. Con `OCR_ENGINE=scribe` (valor del compose) el consumidor ejecuta Scribe.js en un proceso hijo aislado mediante `ScribeOcrEngine`; sin la variable se usa el adaptador `UnavailableOcrEngine` que falla controlado. El almacenamiento sigue la misma selección por entorno: S3 real con `S3_ENDPOINT` o el adaptador in-memory del scaffold cuando no está configurado.
 
 ### Relay del outbox
 
@@ -272,22 +318,22 @@ El proyecto incluye:
 
 - Estructura de cuatro capas: dominio, aplicación, presentación e infraestructura.
 - Dominio de `OcrJob` con estados y transiciones encapsuladas.
-- `OcrJobResult` temporal dentro de `OcrJob` con `resultRef`, `text`, `pageCount` y `warnings`.
+- `OcrJobResult` embebido en `OcrJob` con `resultRef`, `text`, `pageCount` y `warnings`.
 - Siete códigos estables de error, incluido `INVALID_REQUEST`.
 - Contratos `JobQueued` y `OcrCompleted` con los cinco campos de ADR-0006.
 - Casos de uso `CreateJobUseCase`, `GetJobStatusUseCase`, `GetJobResultUseCase` y `ProcessJobUseCase`.
 - `JobsController`, DTOs, mapeo de estados públicos y contrato HTTP OCR v1.
-- Módulo de composición con adaptadores in-memory de scaffold.
-- Persistencia PostgreSQL opcional de `ocr_job`, `outbox_message` y `processed_message` con TypeORM y transacciones, activa cuando `DATABASE_URL` está definida.
+- Módulo de composición con adaptadores reales seleccionados por entorno y fallback in-memory de scaffold.
+- Persistencia PostgreSQL opcional de `ocr_job`, `outbox_message` y `processed_message` con TypeORM y transacciones, activa cuando `DATABASE_URL` está definida; el resultado OCR (texto, páginas y warnings) se guarda en `ocr_job`.
 - Relay del outbox con polling, `FOR UPDATE SKIP LOCKED`, publisher confirms, timeout de publicación, reintentos acotados y entrada `start:relay` separada.
 - Publicador `amqplib` y consumidor AMQP alineados con la topología y los contratos de ADR-0006, con deduplicación por `messageId` y cierre ordenado.
 - Entradas separadas para API, Worker, relay y administración.
 - Healthchecks básicos de la API.
-- Pruebas unitarias, arquitectónicas y e2e.
+- Pruebas unitarias, arquitectónicas, e2e de API y e2e de Compose.
 
 Los adaptadores in-memory solo sirven para pruebas y para ejecutar el scaffold sin infraestructura: los caminos reales se seleccionan por entorno — PostgreSQL con DATABASE_URL, RabbitMQ con RABBITMQ_URL, S3-compatible con S3_ENDPOINT y Scribe.js con OCR_ENGINE=scribe. Sin esas variables el motor temporal falla de forma controlada con ENGINE_UNAVAILABLE.
 
-El Worker consume mensajes reales y ejecuta `ProcessJobUseCase` con los adaptadores seleccionados por entorno; falta únicamente el consumidor de Search. La integración AMQP cubre topología, confirms, enrutamiento de reintento, deduplicación y cierre ordenado.
+El Worker consume mensajes reales y ejecuta `ProcessJobUseCase` con los adaptadores seleccionados por entorno. El resultado OCR se persiste en PostgreSQL (texto, páginas y warnings), y la suite de Compose cubre seguridad, rollback y resiliencia, mientras que `verify:scaling` verifica el escalado del Worker. El camino feliz y el caso de documento cifrado siguen omitidos por B1/B2: falta el adaptador S3 en la ACL y el evento `OcrCompleted` no transporta el texto OCR. Falta únicamente el consumidor de Search. La integración AMQP cubre topología, confirms, enrutamiento de reintento, deduplicación y cierre ordenado.
 
 Quedan NO verificados: la caída y recuperación real del contenedor RabbitMQ con worker y relay en ejecución, el timeout de confirmación con un broker que acepta la conexión pero deja de confirmar, el crash del relay después de confirmar y antes de marcar `PUBLISHED`, y el consumidor de Search. No hay reconexión automática ni `amqp-connection-manager`; si el broker cae, hay que reiniciar el proceso bajo supervisión.
 
@@ -295,12 +341,49 @@ Quedan NO verificados: la caída y recuperación real del contenedor RabbitMQ co
 
 ## Pruebas
 
+Unitarias y arquitectónicas:
+
 ```bash
 npm test
+```
+
+E2E de la API sin contenedores (NestJS real desde `AppModule` y `supertest`):
+
+```bash
 npm run test:e2e
 ```
 
-Las pruebas e2e inician una aplicación NestJS real desde `AppModule` y consultan los endpoints con `supertest`.
+Integración contra PostgreSQL y RabbitMQ locales (requiere las variables descritas en la sección de migraciones):
+
+```bash
+npm run test:integration
+```
+
+E2E contra el stack Compose real:
+
+```bash
+npm run test:e2e:compose
+```
+
+El script de arranque levanta el stack con `--wait` y `ocr-worker=1`. Variables opcionales:
+
+- `E2E_COMPOSE_SKIP_UP=1`: no levanta el stack; ejecuta Jest contra el stack que ya está corriendo.
+- `E2E_COMPOSE_BUILD=1`: agrega `--build` al arranque.
+- `E2E_COMPOSE_BASE_ONLY=1`: usa solo `docker-compose.yml`, sin el override local.
+
+La suite cubre seguridad con Keycloak real (token inválido, scope/audience cruzado y token válido), rollback del parser con `PAPERLESS_ACL_SCORE=0`, DLQ de RabbitMQ y el contrato de fallo rápido de la ACL con `ENGINE_UNAVAILABLE`. El camino feliz y el caso de documento cifrado están escritos pero quedan con `it.skip` mientras B1/B2 sigan abiertos; los motivos y lo que falta implementar están en [`docs/bloqueos-e2e-fase1.md`](docs/bloqueos-e2e-fase1.md). No se simulan S3, texto OCR ni resultados.
+
+Verificación del correlation_id de punta a punta:
+
+```bash
+npm run verify:logs
+```
+
+Verificación del escalado del Worker:
+
+```bash
+npm run verify:scaling
+```
 
 ## Transición y migración OCR
 

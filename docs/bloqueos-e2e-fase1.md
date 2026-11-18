@@ -2,7 +2,7 @@
 
 - Fecha: 2026-11-18
 - Alcance: entorno Docker Compose de la Fase 1 descrito en la issue de integración.
-- Estado: registro de lo verificado en el código y en la infraestructura; no es una suite E2E ejecutada.
+- Estado: suite E2E de Compose implementada. Los casos bloqueados por B1/B2 se mantienen con `it.skip` y justificación; este documento registra los límites que impiden cerrarlos.
 
 ## 1. Lo que ya existe
 
@@ -43,7 +43,15 @@
 - La API, el relay y el Worker emiten logs JSON de una linea por evento mediante `src/shared/logging/json.logger.ts`.
 - No se incluyen secretos reales. Los secretos de los clientes de Keycloak y las credenciales de MinIO son de desarrollo y estan en el realm o en `.env.example`.
 
-## 4. Que falta para cerrar el E2E real
+## 4. Suite E2E ejecutable
+
+- Comando: `npm run test:e2e:compose`.
+- Arranque: `test/e2e-compose/start-stack.sh` levanta `docker-compose.yml` y `docker-compose.local-build.yml` con `--wait` y `ocr-worker=1`. `E2E_COMPOSE_SKIP_UP=1`, `E2E_COMPOSE_BUILD=1` y `E2E_COMPOSE_BASE_ONLY=1` ajustan el arranque.
+- Cobertura activa: seguridad con Keycloak real (token inválido, token cruzado en API y ACL, token válido con 202); rollback con `PAPERLESS_ACL_SCORE=0` (el registry real elige `RasterisedDocumentParser`); DLQ real con un artefacto ausente; fallo rápido de la ACL con `ENGINE_UNAVAILABLE` al detener `ocr-api`.
+- Cobertura omitida: documento cifrado -> `ENCRYPTED_PDF` + DLQ (B1) y camino feliz PDF -> texto + PDF buscable + `OcrCompleted` (B1/B2). Ambos conservan el cuerpo real del test, sin mocks.
+- Evidencia de escalado: `npm run verify:scaling` escala a 2 réplicas, verifica `prefetch=1` y consumo en ambas, y vuelve a 1 salvo `KEEP_SCALE=1`.
+
+## 5. Que falta para cerrar el E2E real
 
 1. Implementar el adaptador S3 en la ACL y enlazarlo en su modulo; el `S3ArtifactStorage` de OCR ya esta implementado.
 2. Decidir si el evento `OcrCompleted` transporta el texto OCR o si los consumidores resuelven `artifact_ref`; la persistencia en PostgreSQL ya esta implementada.
