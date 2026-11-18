@@ -124,6 +124,7 @@ describe('ProcessJobUseCase', () => {
     expect(storage.put).toHaveBeenCalledWith(
       new Uint8Array([4, 5, 6]),
       'application/pdf',
+      'outputs/job-1/archive.pdf',
     );
     expect(repository.commitProcessed).toHaveBeenCalledWith({
       job,

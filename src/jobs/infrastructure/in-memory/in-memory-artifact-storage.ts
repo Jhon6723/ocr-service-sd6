@@ -9,8 +9,12 @@ export class InMemoryArtifactStorage implements ArtifactStorage {
   private readonly artifacts = new Map<string, StoredArtifact>();
   private nextReference = 1;
 
-  async put(data: Uint8Array, contentType?: string): Promise<string> {
-    const reference = `artifact-${this.nextReference}`;
+  async put(
+    data: Uint8Array,
+    contentType?: string,
+    key?: string,
+  ): Promise<string> {
+    const reference = key?.trim() || `artifact-${this.nextReference}`;
     this.nextReference += 1;
     this.artifacts.set(reference, {
       data: new Uint8Array(data),
