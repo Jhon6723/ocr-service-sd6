@@ -5,7 +5,7 @@ import { JsonLogger } from '../shared/logging/json.logger';
 import { WorkerModule } from './worker.module';
 
 async function bootstrap(): Promise<void> {
-  const logger = new JsonLogger();
+  const logger = new JsonLogger('ocr-worker');
   validateRabbitMqUrl();
   const app = await NestFactory.createApplicationContext(WorkerModule, {
     logger,
@@ -16,6 +16,6 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((error: unknown) => {
-  new JsonLogger().error(error, undefined, 'Bootstrap');
+  new JsonLogger('ocr-worker').error(error, undefined, 'Bootstrap');
   process.exitCode = 1;
 });

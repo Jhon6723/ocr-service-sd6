@@ -5,7 +5,7 @@ import { validatePort } from './shared/config/env.validation';
 import { JsonLogger } from './shared/logging/json.logger';
 
 async function bootstrap(): Promise<void> {
-  const logger = new JsonLogger();
+  const logger = new JsonLogger('ocr-api');
   const port = validatePort(process.env.PORT);
   const app = await NestFactory.create(AppModule, { logger });
 
@@ -13,6 +13,6 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((error: unknown) => {
-  new JsonLogger().error(error, undefined, 'Bootstrap');
+  new JsonLogger('ocr-api').error(error, undefined, 'Bootstrap');
   process.exitCode = 1;
 });

@@ -14,6 +14,7 @@
     "test": "jest --runInBand",
     "test:e2e": "jest --config test/jest-e2e.json --runInBand --passWithNoTests",
     "test:integration": "jest --config test/jest-integration.json --runInBand",
+    "verify:logs": "bash scripts/verify-logs.sh",
     "test:cov": "jest --runInBand --coverage",
     "lint": "eslint \"src/**/*.ts\" \"test/**/*.ts\" \"migrations/**/*.ts\"",
     "lint:fix": "eslint \"src/**/*.ts\" \"test/**/*.ts\" \"migrations/**/*.ts\" --fix",

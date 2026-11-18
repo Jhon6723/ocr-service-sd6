@@ -10,6 +10,7 @@ import { PostgresOutboxStore } from '../jobs/infrastructure/persistence/postgres
 import { JobsModule } from '../jobs/jobs.module';
 import { validateRabbitMqConfig } from '../shared/config/rabbitmq.config';
 import { validateOutboxRelayConfig } from '../shared/config/outbox-relay.config';
+import { JsonLogger } from '../shared/logging/json.logger';
 
 export const OUTBOX_RELAY_PUBLISHER = Symbol('OUTBOX_RELAY_PUBLISHER');
 
@@ -43,7 +44,12 @@ export const OUTBOX_RELAY_PUBLISHER = Symbol('OUTBOX_RELAY_PUBLISHER');
         store: OutboxStore,
         publisher: JobPublisher,
       ): OutboxRelay =>
-        new OutboxRelay(store, publisher, validateOutboxRelayConfig()),
+        new OutboxRelay(
+          store,
+          publisher,
+          validateOutboxRelayConfig(),
+          new JsonLogger('ocr-relay'),
+        ),
       inject: [OUTBOX_STORE, OUTBOX_RELAY_PUBLISHER],
     },
   ],

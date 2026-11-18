@@ -1,16 +1,27 @@
 import { LoggerService } from '@nestjs/common';
+import { getLogContext } from './log-context';
 
 type JsonLogLevel = 'debug' | 'error' | 'fatal' | 'info' | 'verbose' | 'warn';
 
 interface JsonLogEntry {
   timestamp: string;
   level: JsonLogLevel;
+  service: string;
+  correlation_id: string | null;
+  job_id: string | null;
   message: unknown;
   context?: string;
   trace?: string;
 }
 
 export class JsonLogger implements LoggerService {
+  private readonly service: string;
+
+  constructor(service?: string) {
+    this.service =
+      service?.trim() || process.env.SERVICE_NAME?.trim() || 'ocr-service';
+  }
+
   log(message: unknown, ...optionalParams: unknown[]): void {
     this.write('info', message, optionalParams);
   }
@@ -47,10 +58,14 @@ export class JsonLogger implements LoggerService {
     const isError = level === 'error' || level === 'fatal';
     const context = strings[strings.length - 1];
     const trace = isError && strings.length > 1 ? strings[0] : undefined;
+    const logContext = getLogContext();
 
     const entry: JsonLogEntry = {
       timestamp: new Date().toISOString(),
       level,
+      service: this.service,
+      correlation_id: logContext?.correlationId ?? null,
+      job_id: logContext?.jobId ?? null,
       message: this.serialize(message),
       ...(context ? { context } : {}),
       ...(trace ? { trace } : {}),

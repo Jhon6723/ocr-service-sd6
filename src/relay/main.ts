@@ -7,7 +7,7 @@ import { JsonLogger } from '../shared/logging/json.logger';
 import { RelayModule } from './relay.module';
 
 async function bootstrap(): Promise<void> {
-  const logger = new JsonLogger();
+  const logger = new JsonLogger('ocr-relay');
 
   if (!process.env.DATABASE_URL?.trim()) {
     logger.error('DATABASE_URL is required to run the outbox relay', undefined, 'Bootstrap');
@@ -52,6 +52,6 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((error: unknown) => {
-  new JsonLogger().error(error, undefined, 'Bootstrap');
+  new JsonLogger('ocr-relay').error(error, undefined, 'Bootstrap');
   process.exitCode = 1;
 });
