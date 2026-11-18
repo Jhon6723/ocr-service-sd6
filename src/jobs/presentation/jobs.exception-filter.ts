@@ -63,7 +63,7 @@ export class JobsExceptionFilter implements ExceptionFilter {
       const status = exception.getStatus();
       this.send(response, status, {
         statusCode: status,
-        error_code: 'HTTP_ERROR',
+        error_code: this.httpErrorCode(exception),
         message: this.httpMessage(exception),
       });
       return;
@@ -82,6 +82,20 @@ export class JobsExceptionFilter implements ExceptionFilter {
       status === JobStatus.Processing
       ? 'RESULT_NOT_READY'
       : 'RESULT_NOT_AVAILABLE';
+  }
+
+  private httpErrorCode(exception: HttpException): string {
+    const response = exception.getResponse();
+
+    if (typeof response === 'object' && response !== null) {
+      const errorCode = (response as { error_code?: unknown }).error_code;
+
+      if (typeof errorCode === 'string') {
+        return errorCode;
+      }
+    }
+
+    return 'HTTP_ERROR';
   }
 
   private httpMessage(exception: HttpException): string {

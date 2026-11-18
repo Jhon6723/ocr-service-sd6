@@ -131,6 +131,18 @@ npm run test:integration
 
 Las pruebas truncan `processed_message`, `outbox_message` y `ocr_job` antes de cada caso y eliminan/redeclaran las colas canónicas antes de cada prueba AMQP. No apunte estas suites a una base o a un broker con datos que se quieran conservar. Sin `DATABASE_URL` se omite la suite PostgreSQL; sin `RABBITMQ_URL` se omite la suite AMQP. `npm test` no ejecuta estas suites.
 
+La suite `keycloak.integration-spec.ts` valida el guard JWT/JWKS contra un IdP real y se omite a menos que se configuren:
+
+```bash
+docker compose up -d keycloak
+export KEYCLOAK_ISSUER=http://localhost:8081/realms/paperless-ocr
+export KEYCLOAK_OCR_CLIENT_ID=acl-service
+export KEYCLOAK_OCR_CLIENT_SECRET=acl-service-dev-secret
+export KEYCLOAK_ACL_CLIENT_ID=paperless-plugin
+export KEYCLOAK_ACL_CLIENT_SECRET=paperless-plugin-dev-secret
+npm run test:integration
+```
+
 ## Entradas
 
 Los comandos de inicio usan los archivos compilados en `dist/`, por lo que primero debe ejecutarse `npm run build`.
@@ -180,6 +192,31 @@ Reglas del contrato:
 - `GET /result` devuelve `404` si el trabajo no existe.
 - `DEAD_LETTERED` se expone como `FAILED`, conservando `error_code`.
 - En los mensajes `JobQueued` y `OcrCompleted` se conservan los cinco campos obligatorios de ADR-0006. Como el ADR exige `external_reference` como cadena, un valor HTTP `null` se representa en el mensaje como cadena vacía.
+
+#### Autenticación JWT/JWKS (ADR-0012)
+
+Los endpoints `POST /v1/ocr/jobs` y `GET /v1/ocr/jobs*` exigen un bearer token RS256 emitido por Keycloak con audience `ocr-api` y scope `ocr`. El guard valida firma contra el JWKS del realm, issuer, audience, expiración y scope, y expone el `client_id`/`sub` del llamante en la request para auditoría. `/health/*` queda fuera del guard.
+
+| Variable | Descripción |
+| --- | --- |
+| `OCR_JWT_ISSUER` | Issuer del realm, por ejemplo `http://localhost:8081/realms/paperless-ocr`. Obligatoria cuando se configura un JWKS. |
+| `OCR_JWT_AUDIENCE` | Audience requerida; por defecto `ocr-api`. |
+| `OCR_JWT_JWKS_URL` | Endpoint JWKS remoto (Keycloak en compose o producción). |
+| `OCR_JWT_JWKS_JSON` | Documento JWKS embebido en JSON para el modo local de pruebas: la validación de firma, issuer, audience, expiración y scope sigue siendo real, solo cambia el origen de la clave pública. |
+
+Las reglas de fallo son cerradas: token ausente, firma inválida, issuer/audience incorrectos o expiración responden `401` con `UNAUTHORIZED`; un token válido sin el scope `ocr` responde `403` con `FORBIDDEN`; y sin material de claves configurado la superficie responde `503` con `AUTH_NOT_CONFIGURED` en lugar de quedar abierta. Un token emitido para la superficie de la ACL (audience `acl-api`, scope `acl`) es rechazado — defensa en profundidad entre credenciales.
+
+Ejemplo con el realm de docker-compose:
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:8081/realms/paperless-ocr/protocol/openid-connect/token \
+  -d grant_type=client_credentials \
+  -d client_id=acl-service \
+  -d client_secret=acl-service-dev-secret | jq -r .access_token)
+
+curl -i http://localhost:3000/v1/ocr/jobs/<job-id> \
+  -H "Authorization: Bearer $TOKEN"
+```
 
 ### Worker
 

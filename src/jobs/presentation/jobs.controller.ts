@@ -7,10 +7,12 @@ import {
   Param,
   Post,
   UseFilters,
+  UseGuards,
 } from '@nestjs/common';
 import { CreateJobUseCase } from '../application/use-cases/create-job.use-case';
 import { GetJobResultUseCase } from '../application/use-cases/get-job-result.use-case';
 import { GetJobStatusUseCase } from '../application/use-cases/get-job-status.use-case';
+import { JwtScopeGuard } from './auth/jwt-scope.guard';
 import { RequiredScope } from './auth/required-scope.decorator';
 import { parseCreateJobBody } from './dto/create-job.dto';
 import type {
@@ -27,6 +29,7 @@ import {
 
 @Controller('v1/ocr/jobs')
 @UseFilters(JobsExceptionFilter)
+@UseGuards(JwtScopeGuard)
 @RequiredScope('ocr')
 export class JobsController {
   constructor(
