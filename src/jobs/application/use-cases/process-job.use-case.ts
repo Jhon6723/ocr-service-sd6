@@ -3,8 +3,10 @@ import { JobStatus as JobStatusValues } from '../../domain/enums/job-status.enum
 import { OcrErrorCode } from '../../domain/enums/ocr-error-code.enum';
 import { OcrEngineFailure } from '../../domain/errors/ocr-engine-failure.error';
 import type { ArtifactStorage } from '../../domain/ports/artifact-storage.port';
-import type { JobPublisher } from '../../domain/ports/job-publisher.port';
-import type { JobRepository } from '../../domain/ports/job-repository.port';
+import type {
+  JobRepository,
+  OutboxEvent,
+} from '../../domain/ports/job-repository.port';
 import type { OcrEngine } from '../../domain/ports/ocr-engine.port';
 import { JobNotFoundError } from '../errors/job-not-found.error';
 import { JobNotProcessableError } from '../errors/job-not-processable.error';
@@ -18,11 +20,13 @@ export type ProcessJobOutcome =
   | 'already_succeeded'
   | 'retry'
   | 'failed'
-  | 'dead_lettered';
+  | 'dead_lettered'
+  | 'duplicate';
 
 export interface ProcessJobCommand {
   jobId: string;
   attempt: number;
+  messageId: string;
 }
 
 export interface ProcessJobResult {
@@ -59,7 +63,6 @@ export class ProcessJobUseCase {
     private readonly jobRepository: JobRepository,
     private readonly artifactStorage: ArtifactStorage,
     private readonly ocrEngine: OcrEngine,
-    private readonly jobPublisher: JobPublisher,
   ) {}
 
   async execute(command: ProcessJobCommand): Promise<ProcessJobResult> {
@@ -73,14 +76,35 @@ export class ProcessJobUseCase {
       throw new Error('ProcessJobCommand attempt must be a positive integer');
     }
 
+    const messageId = command.messageId.trim();
+
+    if (messageId.length === 0) {
+      throw new Error('ProcessJobCommand messageId must not be empty');
+    }
+
     const job = await this.jobRepository.findById(jobId);
 
     if (job === null) {
       throw new JobNotFoundError(jobId);
     }
 
+    if (await this.jobRepository.isProcessed(messageId)) {
+      return this.toDuplicateResult(job);
+    }
+
     if (job.status === JobStatusValues.Succeeded) {
-      await this.jobPublisher.publishOcrCompleted(toOcrCompletedMessage(job));
+      const commitResult = await this.jobRepository.commitProcessed({
+        job,
+        messageId,
+        outbox: {
+          eventType: 'OcrCompleted',
+          payload: toOcrCompletedMessage(job),
+        },
+      });
+
+      if (commitResult === 'duplicate') {
+        return this.toDuplicateResult(await this.currentJobOr(job));
+      }
 
       return {
         jobId: job.id,
@@ -96,86 +120,98 @@ export class ProcessJobUseCase {
 
     job.markProcessing();
 
+    let outcome: ProcessJobOutcome;
+    let outbox: OutboxEvent | null = null;
+
     if (job.artifactRef === null || job.artifactRef.trim().length === 0) {
       job.markFailedPermanently(
         OcrErrorCode.InvalidRequest,
         'OcrJob artifactRef is required to process the job',
       );
-      await this.jobRepository.save(job);
-
-      return {
-        jobId: job.id,
-        status: job.status,
-        outcome: 'failed',
-        resultRef: null,
-      };
-    }
-
-    try {
-      const document = await this.artifactStorage.get(job.artifactRef);
-      const engineResult = await this.ocrEngine.recognize({
-        document,
-        options: job.options,
-      });
-      const resultRef = await this.artifactStorage.put(
-        engineResult.searchablePdf,
-        'application/pdf',
-      );
-
-      job.markSucceeded({
-        resultRef,
-        text: engineResult.text,
-        pageCount: engineResult.pageCount,
-        warnings: engineResult.warnings,
-      });
-      await this.jobRepository.save(job);
-    } catch (error) {
-      const failure = toProcessingFailure(error);
-
-      if (failure.permanent) {
-        job.markFailedPermanently(failure.code, failure.message);
-        await this.jobRepository.save(job);
-
-        return {
-          jobId: job.id,
-          status: job.status,
-          outcome: 'failed',
-          resultRef: null,
-        };
-      }
-
-      job.markTransientFailure(failure.code, failure.message);
-      await this.jobRepository.save(job);
-
-      if (job.status === JobStatusValues.Queued) {
-        await this.jobPublisher.publishJobRetry(
-          toJobQueuedMessage(job),
-          command.attempt + 1,
+      outcome = 'failed';
+    } else {
+      try {
+        const document = await this.artifactStorage.get(job.artifactRef);
+        const engineResult = await this.ocrEngine.recognize({
+          document,
+          options: job.options,
+        });
+        const resultRef = await this.artifactStorage.put(
+          engineResult.searchablePdf,
+          'application/pdf',
         );
 
-        return {
-          jobId: job.id,
-          status: job.status,
-          outcome: 'retry',
-          resultRef: null,
+        job.markSucceeded({
+          resultRef,
+          text: engineResult.text,
+          pageCount: engineResult.pageCount,
+          warnings: engineResult.warnings,
+        });
+        outcome = 'succeeded';
+        outbox = {
+          eventType: 'OcrCompleted',
+          payload: toOcrCompletedMessage(job),
         };
-      }
+      } catch (error) {
+        const failure = toProcessingFailure(error);
 
-      return {
-        jobId: job.id,
-        status: job.status,
-        outcome: 'dead_lettered',
-        resultRef: null,
-      };
+        if (failure.permanent) {
+          job.markFailedPermanently(failure.code, failure.message);
+          outcome = 'failed';
+        } else {
+          job.markTransientFailure(failure.code, failure.message);
+
+          if (job.status === JobStatusValues.Queued) {
+            outcome = 'retry';
+            outbox = {
+              eventType: 'JobQueued',
+              payload: toJobQueuedMessage(job),
+            };
+          } else {
+            outcome = 'dead_lettered';
+          }
+        }
+      }
     }
 
-    await this.jobPublisher.publishOcrCompleted(toOcrCompletedMessage(job));
+    const commitResult = await this.jobRepository.commitProcessed({
+      job,
+      messageId,
+      outbox,
+    });
+
+    if (commitResult === 'duplicate') {
+      return this.toDuplicateResult(await this.currentJobOr(job));
+    }
 
     return {
       jobId: job.id,
       status: job.status,
-      outcome: 'succeeded',
+      outcome,
       resultRef: job.resultRef,
     };
+  }
+
+  private toDuplicateResult(job: {
+    id: string;
+    status: JobStatus;
+    resultRef: string | null;
+  }): ProcessJobResult {
+    return {
+      jobId: job.id,
+      status: job.status,
+      outcome: 'duplicate',
+      resultRef: job.resultRef,
+    };
+  }
+
+  private async currentJobOr(fallback: {
+    id: string;
+    status: JobStatus;
+    resultRef: string | null;
+  }): Promise<{ id: string; status: JobStatus; resultRef: string | null }> {
+    return (
+      (await this.jobRepository.findById(fallback.id)) ?? fallback
+    );
   }
 }

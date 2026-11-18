@@ -1,95 +1,156 @@
-import { Injectable, Logger, OnApplicationShutdown } from '@nestjs/common';
+import { Injectable, OnApplicationShutdown } from '@nestjs/common';
 import * as amqp from 'amqplib';
-import type { JobPublisher } from '../../domain/ports/job-publisher.port';
+import type {
+  JobPublisher,
+  PublishJobQueuedOptions,
+  PublishOcrCompletedOptions,
+} from '../../domain/ports/job-publisher.port';
 import type { JobQueuedMessage } from '../../domain/messages/job-queued.message';
 import type { OcrCompletedMessage } from '../../domain/messages/ocr-completed.message';
+import { AMQP_TOPOLOGY, declareTopology } from './amqp-topology';
+
+const DEFAULT_PUBLISH_TIMEOUT_MS = 5000;
 
 @Injectable()
 export class AmqpJobPublisher implements JobPublisher, OnApplicationShutdown {
-    private readonly logger = new Logger(AmqpJobPublisher.name);
+  private closed = false;
 
-    constructor(
-        private readonly channel: amqp.ConfirmChannel,
-        private readonly connection?: amqp.ChannelModel,
-    ) {}
+  constructor(
+    private readonly channel: amqp.ConfirmChannel,
+    private readonly connection?: amqp.ChannelModel,
+    private readonly publishTimeoutMs = DEFAULT_PUBLISH_TIMEOUT_MS,
+  ) {}
 
-    /**
-     * Crea un publisher con su propia conexion y canal de confirmacion.
-     * Canal dedicado: publicar y consumir en canales separados es la practica
-     * recomendada, y el confirm channel habilita publisher confirms.
-     */
-    static async connect(url: string): Promise<AmqpJobPublisher> {
-        const connection = await amqp.connect(url);
-        const channel = await connection.createConfirmChannel();
-        return new AmqpJobPublisher(channel, connection);
+  static async connect(
+    url: string,
+    publishTimeoutMs = DEFAULT_PUBLISH_TIMEOUT_MS,
+  ): Promise<AmqpJobPublisher> {
+    const connection = await amqp.connect(url);
+
+    try {
+      const channel = await connection.createConfirmChannel();
+
+      try {
+        await declareTopology(channel);
+        return new AmqpJobPublisher(channel, connection, publishTimeoutMs);
+      } catch (error) {
+        await channel.close().catch(() => undefined);
+        throw error;
+      }
+    } catch (error) {
+      await connection.close().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async onApplicationShutdown(): Promise<void> {
+    if (this.closed) {
+      return;
     }
 
-    async onApplicationShutdown(): Promise<void> {
-        await this.channel.close().catch(() => undefined);
-        await this.connection?.close().catch(() => undefined);
+    this.closed = true;
+    await this.channel.close().catch(() => undefined);
+    await this.connection?.close().catch(() => undefined);
+  }
+
+  async publishJobQueued(
+    message: JobQueuedMessage,
+    options: PublishJobQueuedOptions,
+  ): Promise<void> {
+    const payload = Buffer.from(JSON.stringify(message));
+    const publishOptions: amqp.Options.Publish = {
+      persistent: true,
+      contentType: 'application/json',
+      messageId: options.messageId,
+      correlationId: message.correlation_id,
+      headers: {
+        'x-attempt': options.attempt,
+      },
+    };
+
+    if (options.attempt > 1) {
+      await this.publishWithConfirmation((callback) =>
+        this.channel.sendToQueue(
+          AMQP_TOPOLOGY.retryQueue,
+          payload,
+          publishOptions,
+          callback,
+        ),
+      );
+      return;
     }
 
-    async publishJobQueued(message: JobQueuedMessage, attempt: number): Promise<void> {
-        await this.publishToExchange('ocr.commands', 'ocr.job.queue', message, attempt);
-    }
+    await this.publishWithConfirmation((callback) =>
+      this.channel.publish(
+        AMQP_TOPOLOGY.jobsExchange,
+        AMQP_TOPOLOGY.jobQueuedRoutingKey,
+        payload,
+        publishOptions,
+        callback,
+      ),
+    );
+  }
 
-    async publishJobRetry(message: JobQueuedMessage, attempt: number): Promise<void> {
-        await this.publishToExchange('ocr.retry', 'ocr.job.retry', message, attempt);
-    }
+  async publishOcrCompleted(
+    message: OcrCompletedMessage,
+    options: PublishOcrCompletedOptions,
+  ): Promise<void> {
+    const payload = Buffer.from(JSON.stringify(message));
+    const publishOptions: amqp.Options.Publish = {
+      persistent: true,
+      contentType: 'application/json',
+      messageId: options.messageId,
+      correlationId: message.correlation_id,
+      type: 'OcrCompleted',
+      headers: {
+        'x-schema-version': 1,
+      },
+    };
 
-    async publishOcrCompleted(message: OcrCompletedMessage): Promise<void> {
-        await this.publishPubSub('ocr.events', 'ocr.job.completed', message);
-    }
+    await this.publishWithConfirmation((callback) =>
+      this.channel.publish(
+        AMQP_TOPOLOGY.eventsExchange,
+        AMQP_TOPOLOGY.completedRoutingKey,
+        payload,
+        publishOptions,
+        callback,
+      ),
+    );
+  }
 
-    private async publishToExchange(
-        exchange: string,
-        routingKey: string,
-        message: JobQueuedMessage,
-        attempt: number,
-    ): Promise<void> {
-        const payload = Buffer.from(JSON.stringify(message));
-        const options: amqp.Options.Publish = {
-            persistent: true,
-            messageId: message.job_id,
-            correlationId: message.correlation_id,
-            headers: {
-                'x-retry-attempt': attempt,
-            },
-        };
+  private publishWithConfirmation(
+    publish: (callback: (error: unknown) => void) => boolean,
+  ): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (error?: unknown): void => {
+        if (settled) {
+          return;
+        }
 
-        return new Promise((resolve, reject) => {
-            this.channel.publish(exchange, routingKey, payload, options, (err) => {
-                if (err) {
-                    this.logger.error(`Failed to publish message for job ${message.job_id}: ${err.message}`);
-                    reject(err);
-                } else {
-                    resolve();
-                }
-            });
-        });
-    }
+        settled = true;
+        clearTimeout(timer);
 
-    private async publishPubSub(
-        exchange: string,
-        routingKey: string,
-        message: OcrCompletedMessage,
-    ): Promise<void> {
-        const payload = Buffer.from(JSON.stringify(message));
-        const options: amqp.Options.Publish = {
-            persistent: true,
-            messageId: message.job_id,
-            correlationId: message.correlation_id,
-        };
+        if (error) {
+          reject(error);
+          return;
+        }
 
-        return new Promise((resolve, reject) => {
-            this.channel.publish(exchange, routingKey, payload, options, (err) => {
-                if (err) {
-                    this.logger.error(`Failed to publish event for job ${message.job_id}: ${err.message}`);
-                    reject(err);
-                } else {
-                    resolve();
-                }
-            });
-        });
-    }
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        finish(
+          new Error(
+            `RabbitMQ publish confirmation timed out after ${this.publishTimeoutMs} ms`,
+          ),
+        );
+      }, this.publishTimeoutMs);
+
+      try {
+        publish((error) => finish(error ?? undefined));
+      } catch (error) {
+        finish(error);
+      }
+    });
+  }
 }
