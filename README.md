@@ -1,6 +1,6 @@
 # OCR Service
 
-Scaffold del servicio OCR con arquitectura de cuatro capas, entradas separadas para API, Worker y administración.
+Scaffold del servicio OCR con arquitectura de cuatro capas, entradas separadas para API, Worker, relay del outbox y administración.
 
 ## Requisitos
 
@@ -25,6 +25,111 @@ npm install
 | `npm run test:cov` | Ejecuta las pruebas unitarias con cobertura. |
 | `npm run typecheck` | Verifica tipos sin emitir archivos. |
 | `npm run test:e2e` | Ejecuta las pruebas e2e de la API. |
+| `npm run test:integration` | Ejecuta las pruebas de integración contra PostgreSQL y RabbitMQ. |
+| `npm run start:relay` | Inicia el relay del outbox con el publicador RabbitMQ. |
+| `npm run migration:run` | Aplica las migraciones pendientes con ts-node. |
+| `npm run migration:revert` | Revierte la última migración aplicada con ts-node. |
+| `npm run migration:show` | Muestra el estado de las migraciones con ts-node. |
+| `npm run migration:run:prod` | Aplica las migraciones desde `dist/`, sin devDependencies. |
+| `npm run migration:revert:prod` | Revierte la última migración desde `dist/`, sin devDependencies. |
+| `npm run migration:show:prod` | Muestra el estado desde `dist/`, sin devDependencies. |
+
+## Base de datos y migraciones
+
+Las migraciones viven en `migrations/` y usan el DataSource de CLI en `src/shared/config/data-source.ts`. La configuración mantiene `synchronize` y `migrationsRun` en `false`: el esquema solo cambia por migraciones y la API o el Worker no las ejecutan al arrancar.
+
+La base local se levanta con el `docker-compose.yml` de la raíz:
+
+```bash
+docker compose up -d postgres
+```
+
+El DataSource exige `DATABASE_URL`. Para el compose local:
+
+```bash
+export DATABASE_URL=postgres://ocr:ocr@localhost:55432/ocr
+```
+
+### Desarrollo
+
+Con `ts-node` disponible (devDependencies):
+
+```bash
+npm run migration:run
+npm run migration:revert
+npm run migration:show
+```
+
+### Producción
+
+`npm run build` compila la API y el Worker en `dist/` y las migraciones en `dist/migrations/`. Los scripts de producción usan solo los archivos compilados y el binario `typeorm` (dependencia de producción), sin ts-node:
+
+```bash
+npm run build
+npm run migration:run:prod
+npm run migration:revert:prod
+npm run migration:show:prod
+```
+
+Una imagen que copie `dist/`, `package.json` y las dependencias de producción puede ejecutar `npm run migration:run:prod` como proceso administrativo aparte. La API y el Worker no ejecutan migraciones al arrancar porque `migrationsRun` sigue en `false`.
+
+`migration:run` crea `ocr_job`, `outbox_message` y `processed_message` en una base vacía. `migration:revert` elimina esas tablas. Para detener la base:
+
+```bash
+docker compose down
+```
+
+Para eliminar también el volumen de datos:
+
+```bash
+docker compose down -v
+```
+
+### RabbitMQ local y topología
+
+El compose incluye RabbitMQ 3.13 con consola de gestión en el puerto `15672`:
+
+```bash
+docker compose up -d rabbitmq
+```
+
+Exporte la URL AMQP con el usuario y la contraseña configurados en el compose. No repita credenciales reales en documentación, logs ni repositorio:
+
+```bash
+export RABBITMQ_URL='amqp://<usuario>:<contraseña>@localhost:5672'
+```
+
+La topología canónica de ADR-0006 es:
+
+| Elemento | Configuración |
+| --- | --- |
+| `ocr.jobs` | Exchange `direct` durable; enruta `ocr.job.queued.v1` a `ocr.jobs.queue`. |
+| `ocr.jobs.queue` | Quorum queue durable con DLX `ocr.jobs.dlx` y routing key de fallo `ocr.jobs.failed`. |
+| `ocr.jobs.retry.queue` | Quorum queue durable con TTL fijo de 5000 ms; al expirar devuelve el mensaje a `ocr.jobs` con `ocr.job.queued.v1`. |
+| `ocr.jobs.dlx` | Exchange `direct` durable; enruta `ocr.jobs.failed` a `ocr.jobs.dlq`. |
+| `ocr.jobs.dlq` | Quorum queue durable para errores permanentes o intentos agotados. |
+| `ocr.events` | Exchange `topic` durable; publica `ocr.completed.v1`. |
+
+Los mensajes `JobQueued` usan el header `x-attempt` y viajan como persistentes con `contentType=application/json`. `OcrCompleted` usa `type=OcrCompleted`, `x-schema-version: 1` y `messageId` igual al `id` del outbox. Los nombres anteriores (`ocr.commands`, `ocr.job.queue`, `ocr.retry`, `ocr.job.retry`, `ocr.dlx`, `ocr.job.dead` y `ocr.job.completed`) no forman parte de la topología vigente.
+
+Si el broker de desarrollo conserva colas con nombres o argumentos anteriores, elimínelas o recréelas antes de arrancar; `assertQueue` falla con `PRECONDITION_FAILED` cuando los argumentos no coinciden. No borre colas con mensajes que deban conservarse.
+
+El relay valida `RABBITMQ_URL` y `RABBITMQ_PUBLISH_TIMEOUT_MS` (entero positivo, por defecto `5000`) al arrancar. El Worker valida `RABBITMQ_URL`. No hay reconexión automática y no se usa `amqp-connection-manager`: si el broker o la conexión caen, el proceso debe reiniciarse bajo supervisión.
+
+### Pruebas de integración
+
+Las pruebas de integración usan una base separada `ocr_test` en el PostgreSQL del compose y el RabbitMQ local. El usuario `ocr` puede crear la base:
+
+```bash
+docker compose up -d postgres rabbitmq
+docker exec ocr-service-postgres psql -U ocr -d postgres -c "CREATE DATABASE ocr_test"
+export DATABASE_URL=postgres://ocr:ocr@localhost:55432/ocr_test
+export RABBITMQ_URL='amqp://<usuario>:<contraseña>@localhost:5672'
+npm run migration:run
+npm run test:integration
+```
+
+Las pruebas truncan `processed_message`, `outbox_message` y `ocr_job` antes de cada caso y eliminan/redeclaran las colas canónicas antes de cada prueba AMQP. No apunte estas suites a una base o a un broker con datos que se quieran conservar. Sin `DATABASE_URL` se omite la suite PostgreSQL; sin `RABBITMQ_URL` se omite la suite AMQP. `npm test` no ejecuta estas suites.
 
 ## Entradas
 
@@ -82,7 +187,19 @@ Reglas del contrato:
 npm run start:worker
 ```
 
-Inicializa el contexto de NestJS del Worker y registra el cierre ordenado ante `SIGINT` y `SIGTERM`. Todavía no consume RabbitMQ ni ejecuta trabajos OCR reales.
+Inicializa el contexto de NestJS del Worker, valida `RABBITMQ_URL`, declara la topología AMQP y consume `ocr.jobs.queue` con `prefetch=1` y ACK/NACK manual. Ante `SIGINT` o `SIGTERM` cancela el consumidor, espera el trabajo en curso y cierra el canal y la conexión. El motor OCR y el almacenamiento siguen siendo adaptadores in-memory del scaffold: el consumidor ejecuta `ProcessJobUseCase`, pero todavía no hay Scribe.js, S3/MinIO ni OCR real.
+
+### Relay del outbox
+
+```bash
+npm run start:relay
+```
+
+Proceso independiente que lee `outbox_message` en `PENDING` con `FOR UPDATE SKIP LOCKED`, procesa hasta `OUTBOX_RELAY_BATCH_SIZE` filas ordenadas por `created_at` y marca `PUBLISHED` con `published_at` solo después de que RabbitMQ confirma la publicación. El `messageId` es el `id` de la fila del outbox. Para `JobQueued`, el `attempt` es `ocr_job.attempts + 1` y viaja como `x-attempt`: el primer intento se publica en `ocr.jobs`; los intentos mayores se envían directamente a `ocr.jobs.retry.queue`, que los devuelve a `ocr.jobs` tras 5000 ms. `OcrCompleted` se publica en `ocr.events` con routing key `ocr.completed.v1`, `type=OcrCompleted` y `x-schema-version: 1`.
+
+Si la publicación falla o vence `RABBITMQ_PUBLISH_TIMEOUT_MS`, incrementa `attempts` y deja la fila `PENDING`, o la marca `FAILED` cuando `attempts >= OUTBOX_RELAY_MAX_ATTEMPTS`. Un fallo detiene el lote; las filas restantes se reintentan en el siguiente polling.
+
+Variables con valores por defecto: `OUTBOX_RELAY_POLL_INTERVAL_MS=1000`, `OUTBOX_RELAY_BATCH_SIZE=10`, `OUTBOX_RELAY_MAX_ATTEMPTS=5` y `RABBITMQ_PUBLISH_TIMEOUT_MS=5000`. Deben ser enteros positivos; un valor inválido impide el arranque. `DATABASE_URL` y `RABBITMQ_URL` son obligatorias para este proceso. `start:relay` ya usa el publicador RabbitMQ real y no falla por falta de publicador.
 
 ### Administración
 
@@ -104,13 +221,20 @@ El proyecto incluye:
 - Casos de uso `CreateJobUseCase`, `GetJobStatusUseCase`, `GetJobResultUseCase` y `ProcessJobUseCase`.
 - `JobsController`, DTOs, mapeo de estados públicos y contrato HTTP OCR v1.
 - Módulo de composición con adaptadores in-memory de scaffold.
-- Entradas separadas para API, Worker y administración.
+- Persistencia PostgreSQL opcional de `ocr_job`, `outbox_message` y `processed_message` con TypeORM y transacciones, activa cuando `DATABASE_URL` está definida.
+- Relay del outbox con polling, `FOR UPDATE SKIP LOCKED`, publisher confirms, timeout de publicación, reintentos acotados y entrada `start:relay` separada.
+- Publicador `amqplib` y consumidor AMQP alineados con la topología y los contratos de ADR-0006, con deduplicación por `messageId` y cierre ordenado.
+- Entradas separadas para API, Worker, relay y administración.
 - Healthchecks básicos de la API.
 - Pruebas unitarias, arquitectónicas y e2e.
 
-Los adaptadores in-memory solo permiten ejecutar el scaffold: no son PostgreSQL, RabbitMQ, S3/MinIO ni un motor OCR real. El motor OCR temporal falla de forma controlada con `ENGINE_UNAVAILABLE`.
+Los adaptadores in-memory solo permiten ejecutar el scaffold de la API: no son PostgreSQL, S3/MinIO ni un motor OCR real. El motor OCR temporal falla de forma controlada con `ENGINE_UNAVAILABLE`; la mensajería usa RabbitMQ cuando se configura `RABBITMQ_URL` en el Worker o el relay.
 
-Todavía no están implementados los adaptadores reales, RabbitMQ, PostgreSQL, S3/MinIO, Scribe.js, Outbox, Inbox, autenticación, el consumidor real del Worker ni el consumidor de Search.
+El Worker consume mensajes reales y ejecuta `ProcessJobUseCase`, pero el motor OCR (`UnavailableOcrEngine`) y el almacenamiento (`InMemoryArtifactStorage`) siguen siendo adaptadores de scaffold; no hay Scribe.js, S3/MinIO, autenticación ni consumidor de Search. La integración AMQP cubre topología, confirms, enrutamiento de reintento, deduplicación y cierre ordenado.
+
+Quedan NO verificados: la caída y recuperación real del contenedor RabbitMQ con worker y relay en ejecución, el timeout de confirmación con un broker que acepta la conexión pero deja de confirmar, el crash del relay después de confirmar y antes de marcar `PUBLISHED`, y el consumidor de Search. No hay reconexión automática ni `amqp-connection-manager`; si el broker cae, hay que reiniciar el proceso bajo supervisión.
+
+El adaptador PostgreSQL no persiste el texto OCR, el número de páginas, los warnings ni el mensaje de error porque el esquema vigente no tiene columnas para ellos; `GET /result` sigue limitado al adaptador in-memory. `maxAttempts` del job tampoco se persiste: el relay usa `outbox_message.attempts` y su propio máximo configurable, no el `maxAttempts` del job.
 
 ## Pruebas
 

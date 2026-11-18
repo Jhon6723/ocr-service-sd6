@@ -1,0 +1,14 @@
+{
+  "moduleFileExtensions": ["js", "json", "ts"],
+  "rootDir": "..",
+  "roots": ["<rootDir>/test/integration"],
+  "testEnvironment": "node",
+  "testRegex": "\\.integration-spec\\.ts$",
+  "testPathIgnorePatterns": ["/node_modules/", "/pocs/"],
+  "transform": {
+    "^.+\\.(t|j)s$": [
+      "ts-jest",
+      { "diagnostics": { "ignoreCodes": [151002] } }
+    ]
+  }
+}

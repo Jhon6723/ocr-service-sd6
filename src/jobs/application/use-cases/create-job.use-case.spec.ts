@@ -1,46 +1,52 @@
 import { JobStatus } from '../../domain/enums/job-status.enum';
 import type { OcrJob } from '../../domain/entities/ocr-job';
-import type { JobPublisher } from '../../domain/ports/job-publisher.port';
-import type { JobRepository } from '../../domain/ports/job-repository.port';
+import type {
+  JobRepository,
+  OutboxEvent,
+} from '../../domain/ports/job-repository.port';
 import { CreateJobUseCase } from './create-job.use-case';
 
 interface TestContext {
   useCase: CreateJobUseCase;
-  save: jest.Mock;
-  savedJobs: OcrJob[];
-  publisher: jest.Mocked<JobPublisher>;
+  createWithOutbox: jest.Mock;
+  storedJobs: OcrJob[];
+  outboxEvents: OutboxEvent[];
   generateId: jest.Mock;
 }
 
 function createContext(ids: string[] = ['job-1']): TestContext {
-  const savedJobs: OcrJob[] = [];
-  const save = jest.fn(async (job: OcrJob) => {
-    savedJobs.push(job);
-  });
+  const storedJobs: OcrJob[] = [];
+  const outboxEvents: OutboxEvent[] = [];
+  const createWithOutbox = jest.fn(
+    async (job: OcrJob, outbox: OutboxEvent) => {
+      storedJobs.push(job);
+      outboxEvents.push(outbox);
+    },
+  );
   const repository: JobRepository = {
     findById: jest.fn(),
-    save,
-  };
-  const publisher: jest.Mocked<JobPublisher> = {
-    publishJobQueued: jest.fn().mockResolvedValue(undefined),
-    publishJobRetry: jest.fn().mockResolvedValue(undefined),
-    publishOcrCompleted: jest.fn().mockResolvedValue(undefined),
+    save: jest.fn(),
+    createWithOutbox,
+    isProcessed: jest.fn(),
+    commitProcessed: jest.fn(),
   };
   const generateId = jest.fn();
   ids.forEach((id) => generateId.mockReturnValueOnce(id));
 
   return {
-    useCase: new CreateJobUseCase(repository, publisher, generateId),
-    save,
-    savedJobs,
-    publisher,
+    useCase: new CreateJobUseCase(repository, generateId),
+    createWithOutbox,
+    storedJobs,
+    outboxEvents,
     generateId,
   };
 }
 
 describe('CreateJobUseCase', () => {
-  it('creates a QUEUED job, saves it and publishes JobQueued', async () => {
-    const { useCase, savedJobs, publisher } = createContext(['job-1']);
+  it('creates a QUEUED job and writes JobQueued to the outbox', async () => {
+    const { useCase, storedJobs, createWithOutbox } = createContext([
+      'job-1',
+    ]);
 
     const result = await useCase.execute({
       artifactRef: ' documents/sample.pdf ',
@@ -53,23 +59,23 @@ describe('CreateJobUseCase', () => {
       jobId: 'job-1',
       status: JobStatus.Queued,
     });
-    expect(savedJobs).toHaveLength(1);
-    expect(savedJobs[0].status).toBe(JobStatus.Queued);
-    expect(savedJobs[0].artifactRef).toBe('documents/sample.pdf');
-    expect(publisher.publishJobQueued).toHaveBeenCalledWith(
-      {
+    expect(storedJobs).toHaveLength(1);
+    expect(storedJobs[0].status).toBe(JobStatus.Queued);
+    expect(storedJobs[0].artifactRef).toBe('documents/sample.pdf');
+    expect(createWithOutbox).toHaveBeenCalledWith(storedJobs[0], {
+      eventType: 'JobQueued',
+      payload: {
         job_id: 'job-1',
         artifact_ref: 'documents/sample.pdf',
         options: { language: 'spa' },
         external_reference: 'external-1',
         correlation_id: 'correlation-1',
       },
-      1,
-    );
+    });
   });
 
   it('generates a correlation id when none is provided', async () => {
-    const { useCase, publisher, generateId } = createContext([
+    const { useCase, outboxEvents, generateId } = createContext([
       'job-1',
       'correlation-1',
     ]);
@@ -80,18 +86,18 @@ describe('CreateJobUseCase', () => {
     });
 
     expect(generateId).toHaveBeenCalledTimes(2);
-    expect(publisher.publishJobQueued).toHaveBeenCalledWith(
-      expect.objectContaining({
+    expect(outboxEvents[0]).toEqual({
+      eventType: 'JobQueued',
+      payload: expect.objectContaining({
         job_id: 'job-1',
         correlation_id: 'correlation-1',
         external_reference: '',
       }),
-      1,
-    );
+    });
   });
 
   it('uses an empty external_reference in the message when the job has null', async () => {
-    const { useCase, publisher } = createContext(['job-1']);
+    const { useCase, outboxEvents } = createContext(['job-1']);
 
     await useCase.execute({
       artifactRef: 'documents/sample.pdf',
@@ -99,17 +105,18 @@ describe('CreateJobUseCase', () => {
       correlationId: 'correlation-1',
     });
 
-    expect(publisher.publishJobQueued).toHaveBeenCalledWith(
+    expect(outboxEvents[0]).toEqual(
       expect.objectContaining({
-        external_reference: '',
-        correlation_id: 'correlation-1',
+        payload: expect.objectContaining({
+          external_reference: '',
+          correlation_id: 'correlation-1',
+        }),
       }),
-      1,
     );
   });
 
   it('defaults options to an empty object', async () => {
-    const { useCase, publisher } = createContext(['job-1']);
+    const { useCase, outboxEvents } = createContext(['job-1']);
 
     await useCase.execute({
       artifactRef: 'documents/sample.pdf',
@@ -117,9 +124,10 @@ describe('CreateJobUseCase', () => {
       correlationId: 'correlation-1',
     });
 
-    expect(publisher.publishJobQueued).toHaveBeenCalledWith(
-      expect.objectContaining({ options: {} }),
-      1,
+    expect(outboxEvents[0]).toEqual(
+      expect.objectContaining({
+        payload: expect.objectContaining({ options: {} }),
+      }),
     );
   });
 
@@ -127,16 +135,16 @@ describe('CreateJobUseCase', () => {
     { artifactRef: '', externalReference: null },
     { artifactRef: '   ', externalReference: null },
   ])('rejects invalid artifactRef %p', async (command) => {
-    const { useCase, save } = createContext();
+    const { useCase, createWithOutbox } = createContext();
 
     await expect(useCase.execute(command)).rejects.toThrow(Error);
-    expect(save).not.toHaveBeenCalled();
+    expect(createWithOutbox).not.toHaveBeenCalled();
   });
 
   it.each(['', '   '])(
     'rejects an empty correlationId %p',
     async (correlationId) => {
-      const { useCase, save } = createContext();
+      const { useCase, createWithOutbox } = createContext();
 
       await expect(
         useCase.execute({
@@ -145,12 +153,12 @@ describe('CreateJobUseCase', () => {
           correlationId,
         }),
       ).rejects.toThrow(Error);
-      expect(save).not.toHaveBeenCalled();
+      expect(createWithOutbox).not.toHaveBeenCalled();
     },
   );
 
   it('rejects an empty externalReference when it is not null', async () => {
-    const { useCase, save } = createContext();
+    const { useCase, createWithOutbox } = createContext();
 
     await expect(
       useCase.execute({
@@ -158,11 +166,11 @@ describe('CreateJobUseCase', () => {
         externalReference: '   ',
       }),
     ).rejects.toThrow(Error);
-    expect(save).not.toHaveBeenCalled();
+    expect(createWithOutbox).not.toHaveBeenCalled();
   });
 
   it('rejects non-object options', async () => {
-    const { useCase, save } = createContext();
+    const { useCase, createWithOutbox } = createContext();
 
     await expect(
       useCase.execute({
@@ -171,12 +179,12 @@ describe('CreateJobUseCase', () => {
         options: [] as unknown as Readonly<Record<string, unknown>>,
       }),
     ).rejects.toThrow(Error);
-    expect(save).not.toHaveBeenCalled();
+    expect(createWithOutbox).not.toHaveBeenCalled();
   });
 
-  it('propagates publisher errors after saving the queued job', async () => {
-    const { useCase, savedJobs, publisher } = createContext(['job-1']);
-    publisher.publishJobQueued.mockRejectedValue(new Error('broker down'));
+  it('propagates outbox transaction errors', async () => {
+    const { useCase, createWithOutbox } = createContext(['job-1']);
+    createWithOutbox.mockRejectedValue(new Error('outbox down'));
 
     await expect(
       useCase.execute({
@@ -184,9 +192,8 @@ describe('CreateJobUseCase', () => {
         externalReference: null,
         correlationId: 'correlation-1',
       }),
-    ).rejects.toThrow('broker down');
+    ).rejects.toThrow('outbox down');
 
-    expect(savedJobs).toHaveLength(1);
-    expect(savedJobs[0].status).toBe(JobStatus.Queued);
+    expect(createWithOutbox).toHaveBeenCalledTimes(1);
   });
 });
