@@ -8,6 +8,7 @@ import { JOB_PUBLISHER } from './domain/ports/job-publisher.port';
 import { JOB_REPOSITORY } from './domain/ports/job-repository.port';
 import { OCR_ENGINE } from './domain/ports/ocr-engine.port';
 import { InMemoryArtifactStorage } from './infrastructure/in-memory/in-memory-artifact-storage';
+import { AmqpJobPublisher } from './infrastructure/amqp/amqp-job.publisher';
 import { InMemoryJobPublisher } from './infrastructure/in-memory/in-memory-job.publisher';
 import { InMemoryJobRepository } from './infrastructure/in-memory/in-memory-job.repository';
 import { UnavailableOcrEngine } from './infrastructure/in-memory/unavailable-ocr-engine';
@@ -23,8 +24,13 @@ import { UnavailableOcrEngine } from './infrastructure/in-memory/unavailable-ocr
       useExisting: InMemoryJobRepository,
     },
     {
+      // Adapter selection: AMQP only when a broker is configured, so the API
+      // and the worker share the same code path; tests/dev keep in-memory.
       provide: JOB_PUBLISHER,
-      useExisting: InMemoryJobPublisher,
+      useFactory: (): Promise<AmqpJobPublisher> | InMemoryJobPublisher =>
+        process.env.RABBITMQ_URL
+          ? AmqpJobPublisher.connect(process.env.RABBITMQ_URL)
+          : new InMemoryJobPublisher(),
     },
     {
       provide: ARTIFACT_STORAGE,

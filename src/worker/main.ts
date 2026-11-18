@@ -4,17 +4,9 @@ import { WorkerModule } from './worker.module';
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.createApplicationContext(WorkerModule);
-
-  const shutdown = async (): Promise<void> => {
-    await app.close();
-  };
-
-  process.on('SIGINT', () => {
-    void shutdown();
-  });
-  process.on('SIGTERM', () => {
-    void shutdown();
-  });
+  // Habilita los hooks de apagado ordenado nativos de NestJS (SIGTERM, SIGINT)
+  app.enableShutdownHooks();
+  console.log('OCR Background Worker is up and listening for jobs...');
 }
 
 void bootstrap();
