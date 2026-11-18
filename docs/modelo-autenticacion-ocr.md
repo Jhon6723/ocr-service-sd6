@@ -35,7 +35,7 @@ Worker Celery (plugin)            ACL (NestJS)                API OCR
        │   (firma vía JWKS localmente*)            │   (firma vía JWKS localmente*)        │
 ```
 
-El [ADR-0011](adr/0011-keycloak-idp-autenticacion-servicios.md) propone usar Keycloak con OAuth 2.0 Client Credentials. El spike validó este flujo:
+El [ADR-0012](adr/0012-keycloak-idp-autenticacion-servicios.md) propone usar Keycloak con OAuth 2.0 Client Credentials. El spike validó este flujo:
 
 1. Keycloak emite los JWT de acceso desde el realm `paperless-ocr`.
 2. El cliente confidencial `paperless-plugin` obtiene un token con scope `acl` y audience `acl-api` para llamar a `/acl/v1/parse`.
@@ -76,7 +76,7 @@ Los pasos y resultados se documentan en el [README del PoC de Keycloak](../pocs/
 
 ## 6. Respuesta corta para el PO
 
-Paperless-ngx sigue autenticando a los usuarios finales. Para las llamadas internas, el plugin se autentica ante la ACL con el scope `acl` y la ACL se autentica ante OCR con el scope `ocr`. El spike comprobó que cada ruta acepta el token de su servicio y rechaza el token destinado al otro. El identificador del legado se conserva en `external_reference` para rastrear el job. La propuesta de adopción de Keycloak está documentada en el [ADR-0011](adr/0011-keycloak-idp-autenticacion-servicios.md).
+Paperless-ngx sigue autenticando a los usuarios finales. Para las llamadas internas, el plugin se autentica ante la ACL con el scope `acl` y la ACL se autentica ante OCR con el scope `ocr`. El spike comprobó que cada ruta acepta el token de su servicio y rechaza el token destinado al otro. El identificador del legado se conserva en `external_reference` para rastrear el job. La propuesta de adopción de Keycloak está documentada en el [ADR-0012](adr/0012-keycloak-idp-autenticacion-servicios.md).
 
 ## Referencias
 
@@ -85,7 +85,7 @@ Paperless-ngx sigue autenticando a los usuarios finales. Para las llamadas inter
   la ACL (fila Identidad) y flujo recomendado de la opción B.
 - `docs/poc-acl-registro-decisiones.md` — decisión D4 (credenciales por
   alcance) y limitaciones de la PoC.
-- [ADR-0011](adr/0011-keycloak-idp-autenticacion-servicios.md) — propuesta de adopción de Keycloak y diseño de autenticación entre servicios.
+- [ADR-0012](adr/0012-keycloak-idp-autenticacion-servicios.md) — propuesta de adopción de Keycloak y diseño de autenticación entre servicios.
 - [Registro de decisiones](decisions.md) — estado del ADR y pendientes de integración.
 - `pocs/acl-poc/acl-service/src/auth/scope.guard.ts` — implementación de
   la separación por alcance.

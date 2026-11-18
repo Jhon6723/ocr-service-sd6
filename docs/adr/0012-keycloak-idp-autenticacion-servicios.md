@@ -1,4 +1,4 @@
-# ADR-0011: Keycloak como IdP para la autenticación entre servicios
+# ADR-0012: Keycloak como IdP para la autenticación entre servicios
 
 - Estado: Propuesto (validado en el PoC de Keycloak, sujeto a revisión del equipo)
 - Fecha de registro: 2026-11-15
