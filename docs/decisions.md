@@ -16,10 +16,10 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 | [ADR-0006](adr/0006-rabbitmq.md) | RabbitMQ como broker de mensajería del servicio de OCR | Aceptado | 2026-10-13 |
 | [ADR-0007](adr/0007-acl-servicio-repositorio-independiente.md) | ACL NestJS en repositorio independiente y plugin delgado en Paperless-ngx | Aceptado | 2026-11-10 |
 | [ADR-0008](adr/0008-circuit-breaker-acl.md) | Circuit breaker en las llamadas remotas salientes de la ACL | Aceptado | 2026-11-18 |
-| [ADR-0009](adr/0009-object-storage-s3.md) | Object storage S3-compatible para binarios y artefactos del servicio de OCR | Propuesto | 2026-11-03 |
+| [ADR-0009](adr/0009-object-storage-s3.md) | Object storage S3-compatible para binarios y artefactos del servicio de OCR | Aceptado | 2026-11-18 |
 | [ADR-0010](adr/0010-elasticsearch-motor-busqueda.md) | Elasticsearch como motor de base de datos del Microservicio de Búsqueda | Aceptado | 2026-11-08 |
 | [ADR-0011](adr/0011-kong-gateway.md) | Kong Gateway en modo declarativo DB-less como gateway de borde de la Fase 2 | Propuesto | 2026-11-13 |
-| [ADR-0011](adr/0012-keycloak-idp-autenticacion-servicios.md) | Keycloak como IdP para la autenticación entre Paperless-ngx, ACL y OCR | Propuesto | 2026-11-15 |
+| [ADR-0012](adr/0012-keycloak-idp-autenticacion-servicios.md) | Keycloak como IdP para la autenticación entre Paperless-ngx, ACL y OCR | Aceptado | 2026-11-18 |
 | [ADR-0013](adr/0013-emc-migracion-ocr.md) | Expand–Migrate–Contract con backfill selectivo para la transición OCR | Aceptado para diseño y ensayo; ejecución pendiente | 2026-11-15 |
 | [ADR-0014](adr/0014-orm-y-migraciones.md) | ORM y herramienta de migraciones para el servicio de OCR | Propuesto | 2026-11-17 |
 
@@ -49,7 +49,7 @@ Nota: una decisión aceptada no significa implementada ni verificada; indica ún
 - Adaptador cloud secundario de OCR (Google Cloud Vision) y política de fallback.
 - Estrategia de mitigación de errores (reintentos, DLQ, idempotencia, outbox, circuit breaker). El circuit breaker en la ACL quedó aceptado en [ADR-0008](adr/0008-circuit-breaker-acl.md) e implementado en acl-service con opossum; el resto de la estrategia sigue abierto.
 - Revisión del ADR-0011 e integración de Keycloak en el plugin, la ACL y la API OCR. Queda por definir la autorización por job sobre los resultados.
-- Proveedor de object storage para binarios y artefactos. Propuesta registrada en [ADR-0009](adr/0009-object-storage-s3.md) (MinIO en desarrollo, S3 gestionado en despliegue, acceso por puerto ArtifactStorage), pendiente de revisión del equipo.
+- Proveedor de object storage para binarios y artefactos. Aceptado en [ADR-0009](adr/0009-object-storage-s3.md): S3-compatible accedido por el puerto ArtifactStorage, claim check con la ACL subiendo el binario de entrada (resolución de la brecha B6), claves inbox/{uuid}-{filename} para entradas y outputs/{job_id}/archive.pdf para salidas, servicio S3 gestionado en producción. Como MinIO dejó de distribuir imágenes públicas, el compose local usa ghcr.io/coollabsio/minio fijado a RELEASE.2025-10-15T17-29-55Z.
 - Configuración declarativa y ADR de Kong Gateway para la fase 2. El equipo eligió Kong Gateway sobre NGINX y Traefik (ver [`api-gateway-fase2.md`](./api-gateway-fase2.md)). El spike DB-less y la validación de plugins están en el [ADR-0011](adr/0011-kong-gateway.md) y en [`../pocs/kong-poc/`](../pocs/kong-poc/README.md); la decisión sigue Propuesta y pendiente de aceptación, integración con Keycloak real, rotación de claves, validación de audience en el borde y política de rate limiting multi-réplica.
 - Contratos exactos de la API y esquema de persistencia del servicio. El diseño C3 de la Fase 1 está en [`arquitectura-c3-fase1.md`](./arquitectura-c3-fase1.md); las brechas de esquema y contratos siguen pendientes de conciliación. La separación de la ACL en su propio repositorio y la prohibición de importar internals del OCR ya están aceptadas en ADR-0007.
 - Patrones de comunicación entre el subsistema legado y el modernizado (análisis de orquestación vs. coreografía y diagramas de interacción para subida al Legacy y subida al Modern, Laboratorio E.5) documentados en [`orquestacion-coreografia-flujos.md`](./orquestacion-coreografia-flujos.md).

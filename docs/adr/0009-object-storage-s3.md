@@ -1,8 +1,9 @@
 # ADR-0009: Object storage S3-compatible para binarios y artefactos del servicio de OCR
 
-- Estado: Propuesto
+- Estado: Aceptado
 - Fecha de registro: 2026-11-03
-- Decisores: Equipo del capstone (propuesta para revisión del equipo; no implica aprobación del PO)
+- Fecha de aceptación: 2026-11-18
+- Decisores: Equipo del capstone
 - Alcance: almacenamiento de documentos de entrada y artefactos de resultado (PDF buscable) del microservicio de OCR en las fases 1 y 2
 
 ## Contexto
@@ -19,11 +20,13 @@ El esquema de comunicación elegido para todo el sistema es el patrón claim che
 
 ## Decisión
 
-Se propone adoptar un object storage S3-compatible como almacenamiento compartido de binarios y artefactos del servicio de OCR:
+Se adopta un object storage S3-compatible como almacenamiento compartido de binarios y artefactos del servicio de OCR:
 
 - MinIO en desarrollo y en los entornos locales (docker-compose); un servicio S3 gestionado en despliegue. Misma API en todos los entornos, configurada por variables de entorno (endpoint, bucket, credenciales).
 - El acceso se hace siempre a través del puerto ArtifactStorage definido en la arquitectura limpia de C3-2; el dominio y los casos de uso no conocen el proveedor concreto.
 - El contrato y los mensajes transportan únicamente artifact_ref y result_ref; ningún binario viaja por RabbitMQ, PostgreSQL ni el body de la API una vez adoptada la referencia.
+- Resolución de la brecha B6: la ACL sube el binario de entrada a S3 y envía solo artifact_ref en el POST de jobs. La API OCR no recibe archivos; el worker descarga por referencia y sube el PDF buscable.
+- Convención de claves: las entradas se guardan como inbox/{uuid}-{filename} (la ACL elige la clave antes de que exista el job) y las salidas como outputs/{job_id}/archive.pdf. El artifact_ref es la clave del objeto dentro del bucket compartido.
 
 Esta decisión no implica:
 
@@ -61,10 +64,12 @@ Compromisos:
 
 ## Aspectos pendientes / Fuera de alcance
 
-- Quién sube el binario de entrada (brecha B6 de [arquitectura-c3-fase1.md](../arquitectura-c3-fase1.md)): la ACL subiendo a S3 y enviando artifact_ref, o la API recibiendo el archivo en el POST. Pendiente de resolución con el equipo.
 - Proveedor concreto en producción, nombres de buckets, credenciales y política de retención/expiración de artefactos.
-- Formato de las referencias (key, URL prefirmada o URI interna) dentro del contrato de jobs.
 - Acceso del microservicio de búsqueda a los artefactos en la fase 2 (lectura directa por referencia o descarga a través del evento).
+
+## Nota sobre la distribución de la imagen de MinIO
+
+MinIO dejó de publicar imágenes de contenedor de Community Edition: los repositorios minio/minio y minio/mc fueron retirados de Docker Hub en septiembre de 2026, las copias en quay.io/minio exigen autenticación y el proyecto pasó a distribuirse solo como código fuente. Para los entornos locales el docker-compose usa ghcr.io/coollabsio/minio, una compilación comunitaria (Coollabs, el equipo detrás de Coolify) del último release de Community Edition, fijada a RELEASE.2025-10-15T17-29-55Z. La decisión arquitectónica no cambia: el contrato es la API S3 a través del puerto ArtifactStorage, no el proveedor de la imagen; si el equipo migra a RustFS, LocalStack u otro backend compatible solo cambia el servicio del compose, no el código.
 
 ## Referencias
 
