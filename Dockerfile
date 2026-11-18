@@ -1,41 +1,37 @@
 # ==========================================
-# Etapa 1: Build (Instalación y Compilación)
+# Etapa 1: Build (instalacion y compilacion)
 # ==========================================
-FROM node:20-alpine AS builder
+FROM node:20.19.5-alpine AS builder
 
 WORKDIR /app
 
-# Copiar dependencias
 COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 
-# Instalar todas las dependencias (incluyendo devDependencies para compilar)
-RUN npm ci
-
-# Copiar código fuente
-COPY tsconfig.json tsconfig.build.json ./
-COPY src/ ./src/
+COPY tsconfig.json tsconfig.build.json tsconfig.migrations.json ./
+COPY src ./src
+COPY migrations ./migrations
 
 RUN npm run build
-FROM node:20-alpine AS production
 
+# ==========================================
+# Etapa 2: Produccion (imagen minima, usuario no root)
+# ==========================================
+FROM node:20.19.5-alpine AS production
+
+ENV NODE_ENV=production
 WORKDIR /app
 
-# Establecer entorno de producción
-ENV NODE_ENV=production
-
-# Copiar package files
 COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
-# Instalar únicamente dependencias de producción
-RUN npm ci --omit=dev && npm cache clean --force
+COPY --from=builder --chown=node:node /app/dist ./dist
+COPY --chown=node:node docker/healthcheck-api.cjs docker/healthcheck-dependencies.cjs ./
 
-# Copiar artefactos compilados desde la etapa de builder
-COPY --from=builder /app/dist ./dist
+USER node
+EXPOSE 3001
 
-# Exponer puerto para la API (por defecto 3000 o la variable PORT)
-EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["node", "healthcheck-api.cjs"]
 
-# Nota de despliegue en Railway:
-# - Para el servicio de API usaras el comando de inicio: node dist/main.js
-# - Para el servicio de Worker usaras el comando de inicio: node dist/worker/main.js
 CMD ["node", "dist/main.js"]
