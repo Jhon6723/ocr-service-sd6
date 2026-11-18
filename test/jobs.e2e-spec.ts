@@ -7,6 +7,13 @@ import { JobStatus } from '../src/jobs/domain/enums/job-status.enum';
 import { OcrErrorCode } from '../src/jobs/domain/enums/ocr-error-code.enum';
 import { JOB_REPOSITORY } from '../src/jobs/domain/ports/job-repository.port';
 import type { JobRepository } from '../src/jobs/domain/ports/job-repository.port';
+import {
+  applyTestAuthEnv,
+  clearTestAuthEnv,
+  createTestAuth,
+  signTestToken,
+} from './helpers/test-auth';
+import type { TestAuth } from './helpers/test-auth';
 
 function createJob(id: string): OcrJob {
   return OcrJob.create({
@@ -20,8 +27,13 @@ function createJob(id: string): OcrJob {
 describe('OCR jobs endpoints (e2e)', () => {
   let app: INestApplication;
   let repository: JobRepository;
+  let auth: TestAuth;
+  let token: string;
 
   beforeAll(async () => {
+    auth = await createTestAuth();
+    applyTestAuthEnv(auth);
+
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -29,15 +41,19 @@ describe('OCR jobs endpoints (e2e)', () => {
     app = moduleRef.createNestApplication();
     await app.init();
     repository = app.get<JobRepository>(JOB_REPOSITORY);
+    token = await signTestToken(auth);
   });
 
   afterAll(async () => {
     await app.close();
+    clearTestAuthEnv();
   });
 
+  const authed = (req: request.Test) =>
+    req.set('Authorization', `Bearer ${token}`);
+
   it('creates a job and exposes its status', async () => {
-    const createResponse = await request(app.getHttpServer())
-      .post('/v1/ocr/jobs')
+    const createResponse = await authed(request(app.getHttpServer()).post('/v1/ocr/jobs'))
       .send({
         artifact_ref: 'documents/sample.pdf',
         options: { language: 'spa' },
@@ -50,9 +66,9 @@ describe('OCR jobs endpoints (e2e)', () => {
       status: 'QUEUED',
     });
 
-    const statusResponse = await request(app.getHttpServer()).get(
+    const statusResponse = await authed(request(app.getHttpServer()).get(
       `/v1/ocr/jobs/${createResponse.body.job_id}`,
-    );
+    ));
 
     expect(statusResponse.status).toBe(200);
     expect(statusResponse.body).toEqual({
@@ -66,8 +82,7 @@ describe('OCR jobs endpoints (e2e)', () => {
   });
 
   it('rejects an invalid create request', async () => {
-    const response = await request(app.getHttpServer())
-      .post('/v1/ocr/jobs')
+    const response = await authed(request(app.getHttpServer()).post('/v1/ocr/jobs'))
       .send({ artifact_ref: 'documents/sample.pdf' });
 
     expect(response.status).toBe(400);
@@ -79,9 +94,9 @@ describe('OCR jobs endpoints (e2e)', () => {
   });
 
   it('returns 404 for an unknown job', async () => {
-    const response = await request(app.getHttpServer()).get(
+    const response = await authed(request(app.getHttpServer()).get(
       '/v1/ocr/jobs/missing-job',
-    );
+    ));
 
     expect(response.status).toBe(404);
     expect(response.body).toEqual({
@@ -92,16 +107,15 @@ describe('OCR jobs endpoints (e2e)', () => {
   });
 
   it('returns 409 while the result is not available', async () => {
-    const createResponse = await request(app.getHttpServer())
-      .post('/v1/ocr/jobs')
+    const createResponse = await authed(request(app.getHttpServer()).post('/v1/ocr/jobs'))
       .send({
         artifact_ref: 'documents/sample.pdf',
         external_reference: null,
       });
 
-    const response = await request(app.getHttpServer()).get(
+    const response = await authed(request(app.getHttpServer()).get(
       `/v1/ocr/jobs/${createResponse.body.job_id}/result`,
-    );
+    ));
 
     expect(response.status).toBe(409);
     expect(response.body).toEqual({
@@ -124,9 +138,9 @@ describe('OCR jobs endpoints (e2e)', () => {
     });
     await repository.save(job);
 
-    const response = await request(app.getHttpServer()).get(
+    const response = await authed(request(app.getHttpServer()).get(
       '/v1/ocr/jobs/succeeded-job/result',
-    );
+    ));
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({
@@ -146,9 +160,9 @@ describe('OCR jobs endpoints (e2e)', () => {
     job.markFailedPermanently(OcrErrorCode.EncryptedPdf, 'encrypted pdf');
     await repository.save(job);
 
-    const response = await request(app.getHttpServer()).get(
+    const response = await authed(request(app.getHttpServer()).get(
       '/v1/ocr/jobs/failed-job/result',
-    );
+    ));
 
     expect(response.status).toBe(409);
     expect(response.body).toEqual({
@@ -165,9 +179,9 @@ describe('OCR jobs endpoints (e2e)', () => {
     job.markDeadLetteredFromQueue(OcrErrorCode.OcrTimeout, 'exhausted');
     await repository.save(job);
 
-    const response = await request(app.getHttpServer()).get(
+    const response = await authed(request(app.getHttpServer()).get(
       '/v1/ocr/jobs/dead-lettered-job',
-    );
+    ));
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual(
@@ -178,5 +192,68 @@ describe('OCR jobs endpoints (e2e)', () => {
       }),
     );
     expect(response.body.status).not.toBe(JobStatus.DeadLettered);
+  });
+
+  describe('JWT scope guard (ADR-0012)', () => {
+    it('rejects requests without a bearer token', async () => {
+      const response = await request(app.getHttpServer()).get(
+        '/v1/ocr/jobs/any-job',
+      );
+
+      expect(response.status).toBe(401);
+      expect(response.body.error_code).toBe('UNAUTHORIZED');
+    });
+
+    it('rejects an expired token', async () => {
+      const expired = await signTestToken(auth, { expiresInSeconds: -60 });
+
+      const response = await request(app.getHttpServer())
+        .get('/v1/ocr/jobs/any-job')
+        .set('Authorization', `Bearer ${expired}`);
+
+      expect(response.status).toBe(401);
+      expect(response.body.error_code).toBe('UNAUTHORIZED');
+    });
+
+    it('rejects a token signed by an unknown key', async () => {
+      const otherAuth = await createTestAuth();
+      const forged = await signTestToken(otherAuth);
+
+      const response = await request(app.getHttpServer())
+        .get('/v1/ocr/jobs/any-job')
+        .set('Authorization', `Bearer ${forged}`);
+
+      expect(response.status).toBe(401);
+      expect(response.body.error_code).toBe('UNAUTHORIZED');
+    });
+
+    it('rejects a token issued for the ACL surface (defense in depth)', async () => {
+      const aclToken = await signTestToken(auth, {
+        scope: 'acl',
+        audience: 'acl-api',
+      });
+
+      const response = await request(app.getHttpServer())
+        .post('/v1/ocr/jobs')
+        .set('Authorization', `Bearer ${aclToken}`)
+        .send({
+          artifact_ref: 'documents/sample.pdf',
+          external_reference: null,
+        });
+
+      expect(response.status).toBe(401);
+      expect(response.body.error_code).toBe('UNAUTHORIZED');
+    });
+
+    it('rejects a token missing the ocr scope', async () => {
+      const noScope = await signTestToken(auth, { scope: 'profile' });
+
+      const response = await request(app.getHttpServer())
+        .get('/v1/ocr/jobs/any-job')
+        .set('Authorization', `Bearer ${noScope}`);
+
+      expect(response.status).toBe(403);
+      expect(response.body.error_code).toBe('FORBIDDEN');
+    });
   });
 });
