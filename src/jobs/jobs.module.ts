@@ -12,6 +12,8 @@ import { AmqpJobPublisher } from './infrastructure/amqp/amqp-job.publisher';
 import { InMemoryJobPublisher } from './infrastructure/in-memory/in-memory-job.publisher';
 import { InMemoryJobRepository } from './infrastructure/in-memory/in-memory-job.repository';
 import { UnavailableOcrEngine } from './infrastructure/in-memory/unavailable-ocr-engine';
+import { ScribeOcrEngine } from './infrastructure/ocr/scribe-ocr.engine';
+import type { OcrEngine } from './domain/ports/ocr-engine.port';
 
 @Module({
   providers: [
@@ -37,8 +39,14 @@ import { UnavailableOcrEngine } from './infrastructure/in-memory/unavailable-ocr
       useExisting: InMemoryArtifactStorage,
     },
     {
+      // Engine selection: Scribe.js runs in an isolated ESM child process and
+      // is only bound when OCR_ENGINE=scribe; tests and dev without the engine
+      // keep the unavailable adapter that fails fast with ENGINE_UNAVAILABLE.
       provide: OCR_ENGINE,
-      useExisting: UnavailableOcrEngine,
+      useFactory: (): OcrEngine =>
+        process.env.OCR_ENGINE === 'scribe'
+          ? new ScribeOcrEngine()
+          : new UnavailableOcrEngine(),
     },
     {
       provide: CreateJobUseCase,
