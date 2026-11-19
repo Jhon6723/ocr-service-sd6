@@ -1,0 +1,4 @@
+services:
+  paperless-webserver:
+    environment:
+      PAPERLESS_ACL_SCORE: "0"

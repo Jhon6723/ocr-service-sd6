@@ -5,6 +5,15 @@ import type {
 } from '../../domain/ports/outbox-store.port';
 import type { JobPublisher } from '../../domain/ports/job-publisher.port';
 import type { OutboxRelayConfig } from '../../../shared/config/outbox-relay.config';
+import { runWithLogContext } from '../../../shared/logging/log-context';
+import type { LogSink } from '../../../shared/logging/log-sink';
+
+type RelayLogger = Pick<LogSink, 'log' | 'error'>;
+
+const silentLogger: RelayLogger = {
+  log: () => undefined,
+  error: () => undefined,
+};
 
 export class OutboxRelay {
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -16,7 +25,7 @@ export class OutboxRelay {
     private readonly store: OutboxStore,
     private readonly publisher: JobPublisher,
     private readonly config: OutboxRelayConfig,
-    private readonly logger: Pick<Console, 'error'> = console,
+    private readonly logger: RelayLogger = silentLogger,
   ) {}
 
   start(): void {
@@ -56,15 +65,24 @@ export class OutboxRelay {
   }
 
   private publish(message: PendingOutboxMessage): Promise<void> {
-    if (message.eventType === 'JobQueued') {
-      return this.publisher.publishJobQueued(message.payload, {
-        messageId: message.id,
-        attempt: message.attempt,
-      });
-    }
+    const { correlation_id: correlationId, job_id: jobId } = message.payload;
 
-    return this.publisher.publishOcrCompleted(message.payload, {
-      messageId: message.id,
+    return runWithLogContext({ correlationId, jobId }, async () => {
+      if (message.eventType === 'JobQueued') {
+        await this.publisher.publishJobQueued(message.payload, {
+          messageId: message.id,
+          attempt: message.attempt,
+        });
+      } else {
+        await this.publisher.publishOcrCompleted(message.payload, {
+          messageId: message.id,
+        });
+      }
+
+      this.logger.log(
+        `Outbox message ${message.id} (${message.eventType}) published`,
+        'OutboxRelay',
+      );
     });
   }
 

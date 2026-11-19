@@ -1,46 +1,65 @@
+# Los defaults de ACL_IMAGE y PAPERLESS_IMAGE permiten que comandos como
+# `docker compose up -d postgres` funcionen sin .env. Para imagenes publicadas,
+# defina esas variables; para construirlas localmente use el archivo
+# docker-compose.local-build.yml junto con este.
+x-ocr-common: &ocr-common
+  build:
+    context: .
+    dockerfile: Dockerfile
+  image: ocr-service:local
+
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.10-alpine
     container_name: ocr-service-postgres
     environment:
-      POSTGRES_DB: ocr
-      POSTGRES_USER: ocr
-      POSTGRES_PASSWORD: ocr
+      POSTGRES_DB: ${OCR_DB_NAME:-ocr}
+      POSTGRES_USER: ${OCR_DB_USER:-ocr}
+      POSTGRES_PASSWORD: ${OCR_DB_PASSWORD:-ocr}
     ports:
-      - "55432:5432"
+      - "${OCR_DB_PORT:-55432}:5432"
+    volumes:
+      - ocr_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ocr -d ocr"]
+      test: ["CMD-SHELL", "pg_isready -U ${OCR_DB_USER:-ocr} -d ${OCR_DB_NAME:-ocr}"]
       interval: 5s
       timeout: 5s
       retries: 10
-    volumes:
-      - ocr_postgres_data:/var/lib/postgresql/data
+      start_period: 10s
+    networks:
+      - capstone
 
   rabbitmq:
-    image: rabbitmq:3.13-management-alpine
+    image: rabbitmq:3.13.7-management-alpine
     container_name: ocr-rabbitmq
-    ports:
-      - "5672:5672"
-      - "15672:15672"
     environment:
-      RABBITMQ_DEFAULT_USER: ocr
-      RABBITMQ_DEFAULT_PASS: ocr_dev_pass
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-ocr}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:-ocr_dev_pass}
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
       test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 20s
+    networks:
+      - capstone
 
   keycloak:
     image: quay.io/keycloak/keycloak:26.8.2
     container_name: ocr-keycloak
-    command: start-dev --import-realm
+    command:
+      - start-dev
+      - --import-realm
     environment:
-      KC_BOOTSTRAP_ADMIN_USERNAME: admin
-      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
       KC_HEALTH_ENABLED: "true"
+      KC_HOSTNAME: ${KEYCLOAK_HOSTNAME:-http://localhost:8081}
     ports:
       - "8081:8080"
     volumes:
@@ -49,12 +68,273 @@ services:
       test:
         [
           "CMD-SHELL",
-          "exec 3<>/dev/tcp/localhost/9000 && echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q '200 OK' <&3",
+          "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3",
         ]
       interval: 10s
       timeout: 5s
-      retries: 12
+      retries: 20
       start_period: 30s
+    networks:
+      - capstone
+
+  ocr-migrate:
+    <<: *ocr-common
+    command: ["npm", "run", "migration:run:prod"]
+    environment:
+      DATABASE_URL: postgres://${OCR_DB_USER:-ocr}:${OCR_DB_PASSWORD:-ocr}@postgres:5432/${OCR_DB_NAME:-ocr}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    healthcheck:
+      disable: true
+    networks:
+      - capstone
+
+  ocr-api:
+    <<: *ocr-common
+    command: ["node", "dist/main.js"]
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      DATABASE_URL: postgres://${OCR_DB_USER:-ocr}:${OCR_DB_PASSWORD:-ocr}@postgres:5432/${OCR_DB_NAME:-ocr}
+      OCR_JWT_ISSUER: ${OCR_JWT_ISSUER:-http://localhost:8081/realms/paperless-ocr}
+      OCR_JWT_AUDIENCE: ${OCR_JWT_AUDIENCE:-ocr-api}
+      OCR_JWT_JWKS_URL: ${OCR_JWT_JWKS_URL:-http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/certs}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+      S3_BUCKET: ${S3_BUCKET:-ocr-artifacts}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+    ports:
+      - "${OCR_API_PORT:-3001}:3001"
+    depends_on:
+      ocr-migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "healthcheck-api.cjs"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - capstone
+
+  ocr-relay:
+    <<: *ocr-common
+    command: ["node", "dist/relay/main.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://${OCR_DB_USER:-ocr}:${OCR_DB_PASSWORD:-ocr}@postgres:5432/${OCR_DB_NAME:-ocr}
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-ocr}:${RABBITMQ_DEFAULT_PASS:-ocr_dev_pass}@rabbitmq:5672
+      OUTBOX_RELAY_POLL_INTERVAL_MS: ${OUTBOX_RELAY_POLL_INTERVAL_MS:-1000}
+      OUTBOX_RELAY_BATCH_SIZE: ${OUTBOX_RELAY_BATCH_SIZE:-10}
+      OUTBOX_RELAY_MAX_ATTEMPTS: ${OUTBOX_RELAY_MAX_ATTEMPTS:-5}
+      RABBITMQ_PUBLISH_TIMEOUT_MS: ${RABBITMQ_PUBLISH_TIMEOUT_MS:-5000}
+    depends_on:
+      ocr-migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "healthcheck-dependencies.cjs"]
+      interval: 10s
+      timeout: 8s
+      retries: 10
+      start_period: 20s
+    networks:
+      - capstone
+
+  ocr-worker:
+    <<: *ocr-common
+    command: ["node", "dist/worker/main.js"]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://${OCR_DB_USER:-ocr}:${OCR_DB_PASSWORD:-ocr}@postgres:5432/${OCR_DB_NAME:-ocr}
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-ocr}:${RABBITMQ_DEFAULT_PASS:-ocr_dev_pass}@rabbitmq:5672
+      OCR_ENGINE: scribe
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+      S3_BUCKET: ${S3_BUCKET:-ocr-artifacts}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+    depends_on:
+      ocr-migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "healthcheck-dependencies.cjs"]
+      interval: 10s
+      timeout: 8s
+      retries: 10
+      start_period: 20s
+    networks:
+      - capstone
+
+  acl:
+    image: ${ACL_IMAGE:-capstone/acl-service:local}
+    build:
+      context: ../acl-service
+      dockerfile: Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      OCR_API_URL: http://ocr-api:3001
+      ACL_TIMEOUT_MS: ${ACL_TIMEOUT_MS:-120000}
+      ACL_POLL_INTERVAL_MS: ${ACL_POLL_INTERVAL_MS:-2000}
+      OCR_MAX_FILE_BYTES: ${OCR_MAX_FILE_BYTES:-20971520}
+      ACL_JWT_ISSUER: ${ACL_JWT_ISSUER:-http://localhost:8081/realms/paperless-ocr}
+      ACL_JWT_AUDIENCE: ${ACL_JWT_AUDIENCE:-acl-api}
+      ACL_JWT_JWKS_URL: ${ACL_JWT_JWKS_URL:-http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/certs}
+      OCR_OAUTH_TOKEN_URL: ${OCR_OAUTH_TOKEN_URL:-http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/token}
+      OCR_OAUTH_CLIENT_ID: ${OCR_OAUTH_CLIENT_ID:-acl-service}
+      OCR_OAUTH_CLIENT_SECRET: ${OCR_OAUTH_CLIENT_SECRET:-acl-service-dev-secret}
+      OCR_OAUTH_SCOPE: ${OCR_OAUTH_SCOPE:-ocr}
+      OCR_OAUTH_REFRESH_MARGIN_MS: ${OCR_OAUTH_REFRESH_MARGIN_MS:-15000}
+      S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
+      S3_BUCKET: ${S3_BUCKET:-ocr-artifacts}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:-minioadmin}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+    depends_on:
+      ocr-api:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "healthcheck.cjs"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - capstone
+
+  paperless-db:
+    image: postgres:16.10-alpine
+    environment:
+      POSTGRES_DB: paperless
+      POSTGRES_USER: paperless
+      POSTGRES_PASSWORD: ${PAPERLESS_DB_PASSWORD:-paperless}
+    volumes:
+      - paperless_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paperless -d paperless"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - capstone
+
+  paperless-broker:
+    image: valkey/valkey:9.0.0-alpine
+    volumes:
+      - paperless_redisdata:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - capstone
+
+  paperless-webserver:
+    image: ${PAPERLESS_IMAGE:-capstone/paperless-ngx-acl:local}
+    build:
+      context: ../paperless-legacy
+      dockerfile: Dockerfile
+    depends_on:
+      paperless-db:
+        condition: service_healthy
+      paperless-broker:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      acl:
+        condition: service_healthy
+    ports:
+      - "8001:8000"
+    environment:
+      PAPERLESS_REDIS: redis://paperless-broker:6379
+      PAPERLESS_DBHOST: paperless-db
+      PAPERLESS_DBPORT: "5432"
+      PAPERLESS_DBNAME: paperless
+      PAPERLESS_DBUSER: paperless
+      PAPERLESS_DBPASS: ${PAPERLESS_DB_PASSWORD:-paperless}
+      PAPERLESS_SECRET_KEY: ${PAPERLESS_SECRET_KEY:-dev-only-change-me-not-a-real-secret}
+      PAPERLESS_TIME_ZONE: ${PAPERLESS_TIME_ZONE:-America/Bogota}
+      PAPERLESS_ADMIN_USER: ${PAPERLESS_ADMIN_USER:-admin}
+      PAPERLESS_ADMIN_PASSWORD: ${PAPERLESS_ADMIN_PASSWORD:-admin}
+      PAPERLESS_REMOTE_OCR_MODE: always
+      PAPERLESS_CONSUMER_POLLING: "5"
+      PAPERLESS_ACL_URL: http://acl:3000
+      PAPERLESS_ACL_SCORE: ${PAPERLESS_ACL_SCORE:-20}
+      PAPERLESS_ACL_TIMEOUT: ${PAPERLESS_ACL_TIMEOUT:-150}
+      PAPERLESS_ACL_OAUTH_TOKEN_URL: ${PAPERLESS_ACL_OAUTH_TOKEN_URL:-http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/token}
+      PAPERLESS_ACL_OAUTH_CLIENT_ID: ${PAPERLESS_ACL_OAUTH_CLIENT_ID:-paperless-plugin}
+      PAPERLESS_ACL_OAUTH_CLIENT_SECRET: ${PAPERLESS_ACL_OAUTH_CLIENT_SECRET:-paperless-plugin-dev-secret}
+      PAPERLESS_ACL_OAUTH_SCOPE: ${PAPERLESS_ACL_OAUTH_SCOPE:-acl}
+      PAPERLESS_ACL_OAUTH_REFRESH_MARGIN_S: ${PAPERLESS_ACL_OAUTH_REFRESH_MARGIN_S:-15}
+    volumes:
+      - paperless_data:/usr/src/paperless/data
+      - paperless_media:/usr/src/paperless/media
+      - ./docker/paperless/export:/usr/src/paperless/export
+      - ./docker/paperless/consume:/usr/src/paperless/consume
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=5)\"",
+        ]
+      interval: 10s
+      timeout: 8s
+      retries: 30
+      start_period: 60s
+    networks:
+      - capstone
+
+  kong:
+    image: kong:3.9.4
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /etc/kong/declarative/kong.yml
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_ADMIN_LISTEN: 0.0.0.0:8001
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+      KONG_LOG_LEVEL: ${KONG_LOG_LEVEL:-notice}
+    ports:
+      - "${KONG_PROXY_PORT:-8000}:8000"
+      - "127.0.0.1:${KONG_ADMIN_PORT:-8003}:8001"
+    volumes:
+      - ./docker/kong.yml:/etc/kong/declarative/kong.yml:ro
+    depends_on:
+      paperless-webserver:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - capstone
 
   # ADR-0009: MinIO dejo de distribuir imagenes publicas (CE source-only);
   # coollabsio publica la compilacion comunitaria del ultimo release CE.
@@ -67,8 +347,8 @@ services:
       MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin}
       MC_HOST_local: http://${S3_ACCESS_KEY:-minioadmin}:${S3_SECRET_KEY:-minioadmin}@localhost:9000
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
     volumes:
       - minio_data:/data
     healthcheck:
@@ -77,6 +357,8 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
+    networks:
+      - capstone
 
   minio-init:
     image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z
@@ -94,8 +376,19 @@ services:
       MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:-minioadmin}
       S3_BUCKET: ${S3_BUCKET:-ocr-artifacts}
     restart: "no"
+    networks:
+      - capstone
 
 volumes:
   ocr_postgres_data:
-  minio_data:
   rabbitmq_data:
+  paperless_data:
+  paperless_media:
+  paperless_pgdata:
+  paperless_redisdata:
+  minio_data:
+
+networks:
+  capstone:
+    name: capstone-network
+    driver: bridge

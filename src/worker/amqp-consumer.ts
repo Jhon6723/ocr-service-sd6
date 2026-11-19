@@ -13,6 +13,8 @@ import type { ProcessJobCommand } from '../jobs/application/use-cases/process-jo
 import { ProcessJobUseCase } from '../jobs/application/use-cases/process-job.use-case';
 import { AMQP_TOPOLOGY } from '../jobs/infrastructure/amqp/amqp-topology';
 import { AmqpTopologyInitializer } from '../jobs/infrastructure/amqp/amqp-topology.initializer';
+import { resolveCorrelationId } from '../shared/logging/correlation-id';
+import { runWithLogContext } from '../shared/logging/log-context';
 import { PoisonMessageError } from './poison-message.error';
 
 @Injectable()
@@ -84,77 +86,113 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
   }
 
   private async handleMessage(msg: amqp.ConsumeMessage): Promise<void> {
-    let command: ProcessJobCommand;
+    let parsed: unknown;
 
     try {
-      command = this.parseMessage(msg);
+      parsed = JSON.parse(msg.content.toString());
     } catch (error) {
-      this.logger.error(
-        `Rejecting unprocessable message: ${(error as Error).message}`,
+      await runWithLogContext(
+        { correlationId: resolveCorrelationId() },
+        async () => {
+          this.logger.error(
+            `Rejecting unprocessable message: ${(error as Error).message}`,
+          );
+          this.channel.nack(msg, false, false);
+        },
       );
-      this.channel.nack(msg, false, false);
       return;
     }
 
-    try {
-      this.logger.log(
-        `Processing job ${command.jobId} (attempt ${command.attempt}, messageId ${command.messageId})`,
-      );
+    const content =
+      typeof parsed === 'object' && parsed !== null
+        ? (parsed as { job_id?: unknown; correlation_id?: unknown })
+        : {};
+    const correlationId = resolveCorrelationId(
+      typeof content.correlation_id === 'string'
+        ? content.correlation_id
+        : undefined,
+    );
+    const contextJobId =
+      typeof content.job_id === 'string' && content.job_id.trim().length > 0
+        ? content.job_id
+        : undefined;
 
-      const result = await this.processJobUseCase.execute(command);
+    await runWithLogContext(
+      { correlationId, jobId: contextJobId },
+      async () => {
+        let command: ProcessJobCommand;
 
-      switch (result.outcome) {
-        case 'succeeded':
-        case 'already_succeeded':
-          this.channel.ack(msg);
+        try {
+          command = this.parseMessage(msg, parsed);
+        } catch (error) {
+          this.logger.error(
+            `Rejecting unprocessable message: ${(error as Error).message}`,
+          );
+          this.channel.nack(msg, false, false);
+          return;
+        }
+
+        try {
           this.logger.log(
-            `Job ${command.jobId} ${result.outcome} and acknowledged.`,
+            `Processing job ${command.jobId} (attempt ${command.attempt}, messageId ${command.messageId})`,
           );
-          break;
-        case 'retry':
-          this.channel.ack(msg);
-          this.logger.warn(
-            `Job ${command.jobId} had a transient failure; the outbox row is committed and the relay will publish the retry.`,
-          );
-          break;
-        case 'duplicate':
-          this.channel.ack(msg);
-          this.logger.warn(
-            `Duplicate messageId ${command.messageId} for job ${command.jobId}; acknowledged without rerunning OCR.`,
-          );
-          break;
-        case 'failed':
-          this.channel.nack(msg, false, false);
-          this.logger.error(
-            `Job ${command.jobId} failed permanently; nacked to the DLQ.`,
-          );
-          break;
-        case 'dead_lettered':
-          this.channel.nack(msg, false, false);
-          this.logger.error(
-            `Job ${command.jobId} exhausted its attempts; nacked to the DLQ.`,
-          );
-          break;
-      }
-    } catch (error) {
-      if (
-        error instanceof JobNotFoundError ||
-        error instanceof JobNotProcessableError
-      ) {
-        this.channel.nack(msg, false, false);
-        this.logger.error(
-          `Message for job ${command.jobId} rejected permanently: ${error.message}`,
-        );
-        return;
-      }
 
-      this.logger.error(
-        `Unexpected error processing job ${command.jobId}; message sent to the retry queue for backoff: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-      this.retryWithBackoff(msg);
-    }
+          const result = await this.processJobUseCase.execute(command);
+
+          switch (result.outcome) {
+            case 'succeeded':
+            case 'already_succeeded':
+              this.channel.ack(msg);
+              this.logger.log(
+                `Job ${command.jobId} ${result.outcome} and acknowledged.`,
+              );
+              break;
+            case 'retry':
+              this.channel.ack(msg);
+              this.logger.warn(
+                `Job ${command.jobId} had a transient failure; the outbox row is committed and the relay will publish the retry.`,
+              );
+              break;
+            case 'duplicate':
+              this.channel.ack(msg);
+              this.logger.warn(
+                `Duplicate messageId ${command.messageId} for job ${command.jobId}; acknowledged without rerunning OCR.`,
+              );
+              break;
+            case 'failed':
+              this.channel.nack(msg, false, false);
+              this.logger.error(
+                `Job ${command.jobId} failed permanently; nacked to the DLQ.`,
+              );
+              break;
+            case 'dead_lettered':
+              this.channel.nack(msg, false, false);
+              this.logger.error(
+                `Job ${command.jobId} exhausted its attempts; nacked to the DLQ.`,
+              );
+              break;
+          }
+        } catch (error) {
+          if (
+            error instanceof JobNotFoundError ||
+            error instanceof JobNotProcessableError
+          ) {
+            this.channel.nack(msg, false, false);
+            this.logger.error(
+              `Message for job ${command.jobId} rejected permanently: ${error.message}`,
+            );
+            return;
+          }
+
+          this.logger.error(
+            `Unexpected error processing job ${command.jobId}; message sent to the retry queue for backoff: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+          this.retryWithBackoff(msg);
+        }
+      },
+    );
   }
 
   private retryWithBackoff(msg: amqp.ConsumeMessage): void {
@@ -182,15 +220,10 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
-  private parseMessage(msg: amqp.ConsumeMessage): ProcessJobCommand {
-    let content: unknown;
-
-    try {
-      content = JSON.parse(msg.content.toString());
-    } catch {
-      throw new PoisonMessageError('AMQP message body is not valid JSON');
-    }
-
+  private parseMessage(
+    msg: amqp.ConsumeMessage,
+    content: unknown,
+  ): ProcessJobCommand {
     if (typeof content !== 'object' || content === null) {
       throw new PoisonMessageError('AMQP message body must be a JSON object');
     }

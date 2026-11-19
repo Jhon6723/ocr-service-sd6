@@ -17,6 +17,10 @@ async function main() {
 
   let doc;
   try {
+    const raw = await fs.readFile(inputPath);
+    if (raw.includes(Buffer.from('/Encrypt'))) {
+      throw new Error('Document is encrypted: password required');
+    }
     doc = await scribe.openDocument([inputPath]);
     const normalizedMode = mode.toLowerCase();
 

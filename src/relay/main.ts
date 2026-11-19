@@ -3,11 +3,14 @@ import { NestFactory } from '@nestjs/core';
 import { OutboxRelay } from '../jobs/application/services/outbox-relay';
 import { validateOutboxRelayConfig } from '../shared/config/outbox-relay.config';
 import { validateRabbitMqConfig } from '../shared/config/rabbitmq.config';
+import { JsonLogger } from '../shared/logging/json.logger';
 import { RelayModule } from './relay.module';
 
 async function bootstrap(): Promise<void> {
+  const logger = new JsonLogger('ocr-relay');
+
   if (!process.env.DATABASE_URL?.trim()) {
-    console.error('DATABASE_URL is required to run the outbox relay');
+    logger.error('DATABASE_URL is required to run the outbox relay', undefined, 'Bootstrap');
     process.exitCode = 1;
     return;
   }
@@ -15,7 +18,9 @@ async function bootstrap(): Promise<void> {
   validateOutboxRelayConfig();
   validateRabbitMqConfig();
 
-  const app = await NestFactory.createApplicationContext(RelayModule);
+  const app = await NestFactory.createApplicationContext(RelayModule, {
+    logger,
+  });
   const relay = app.get(OutboxRelay);
   let shuttingDown = false;
 
@@ -37,9 +42,7 @@ async function bootstrap(): Promise<void> {
 
   const handleSignal = (): void => {
     void shutdown().catch((error: unknown) => {
-      console.error(
-        error instanceof Error ? error.message : String(error),
-      );
+      logger.error(error, undefined, 'OutboxRelay');
       process.exitCode = 1;
     });
   };
@@ -49,6 +52,6 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((error: unknown) => {
-  console.error(error instanceof Error ? error.message : String(error));
+  new JsonLogger('ocr-relay').error(error, undefined, 'Bootstrap');
   process.exitCode = 1;
 });

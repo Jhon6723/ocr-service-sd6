@@ -1,0 +1,12 @@
+services:
+  acl:
+    image: ${ACL_IMAGE:-capstone/acl-service:local}
+    build:
+      context: ../acl-service
+      dockerfile: Dockerfile
+
+  paperless-webserver:
+    image: ${PAPERLESS_IMAGE:-capstone/paperless-ngx-acl:local}
+    build:
+      context: ../paperless-legacy
+      dockerfile: Dockerfile
