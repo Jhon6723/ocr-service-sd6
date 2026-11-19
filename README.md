@@ -238,7 +238,7 @@ El compose levanta MinIO en los puertos 9000 (API) y 9001 (consola) con credenci
 npm run start:worker
 ```
 
-Inicializa el contexto de NestJS del Worker, valida `RABBITMQ_URL`, declara la topología AMQP y consume `ocr.jobs.queue` con `prefetch=1` y ACK/NACK manual. Ante `SIGINT` o `SIGTERM` cancela el consumidor, espera el trabajo en curso y cierra el canal y la conexión. Con `OCR_ENGINE=scribe` el consumidor ejecuta Scribe.js en un proceso hijo aislado; sin la variable se usa el adaptador UnavailableOcrEngine que falla controlado. El almacenamiento sigue la misma selección por entorno: S3 real con `S3_ENDPOINT` o el adaptador in-memory del scaffold.
+Inicializa el contexto de NestJS del Worker, valida `RABBITMQ_URL`, declara la topología AMQP y consume `ocr.jobs.queue` con `prefetch=1` y ACK/NACK manual. Los errores inesperados durante el procesamiento (p. ej. una caída temporal de PostgreSQL) republican el mensaje en `ocr.jobs.retry.queue` para su reintento con backoff; los mensajes con formato inválido o cuyo job no existe o no es procesable se envían a la DLQ. Ante `SIGINT` o `SIGTERM` cancela el consumidor, espera el trabajo en curso y cierra el canal y la conexión. Con `OCR_ENGINE=scribe` el consumidor ejecuta Scribe.js en un proceso hijo aislado; sin la variable se usa el adaptador UnavailableOcrEngine que falla controlado. El almacenamiento sigue la misma selección por entorno: S3 real con `S3_ENDPOINT` o el adaptador in-memory del scaffold.
 
 ### Relay del outbox
 
@@ -258,7 +258,13 @@ Variables con valores por defecto: `OUTBOX_RELAY_POLL_INTERVAL_MS=1000`, `OUTBOX
 npm run admin -- <comando>
 ```
 
-Inicializa el contexto de NestJS de administración. Los comandos administrativos concretos todavía no están implementados.
+Inicializa el contexto de NestJS de administración y ejecuta el comando indicado.
+
+| Comando | Descripción |
+| --- | --- |
+| `stale-jobs [--max-age-minutes N]` | Lista en JSON los jobs en `QUEUED` sin cambios desde hace más de N minutos (por defecto 15). Sirve para detectar jobs cuyo mensaje se perdió o fue a la DLQ. Requiere `DATABASE_URL`. |
+| `list-dlq [--limit N]` | Inspecciona los mensajes de `ocr.jobs.dlq` sin eliminarlos (límite por defecto 10). Requiere `RABBITMQ_URL`. |
+| `redrive-dlq [--limit N]` | Reencola mensajes de la DLQ a través de `ocr.jobs.retry.queue` para que el Worker los reprocese (límite por defecto 100). Requiere `RABBITMQ_URL`. |
 
 ## Estado actual
 
