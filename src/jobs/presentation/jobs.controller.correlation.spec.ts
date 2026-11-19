@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { Logger } from '@nestjs/common';
 import type { CreateJobUseCase } from '../application/use-cases/create-job.use-case';
 import type { GetJobResultUseCase } from '../application/use-cases/get-job-result.use-case';
@@ -91,8 +92,9 @@ describe('JobsController correlation propagation', () => {
 
   it('adds the job id to the context for status requests', async () => {
     const { controller, status } = createController();
+    const jobId = randomUUID();
     status.mockResolvedValue({
-      jobId: 'job-2',
+      jobId,
       status: JobStatus.Queued,
       attempts: 0,
       errorCode: null,
@@ -101,11 +103,11 @@ describe('JobsController correlation propagation', () => {
     });
 
     await runWithLogContext({ correlationId: 'header-1' }, async () => {
-      await controller.status('job-2');
+      await controller.status(jobId);
 
       expect(getLogContext()).toEqual({
         correlationId: 'header-1',
-        jobId: 'job-2',
+        jobId,
       });
     });
   });

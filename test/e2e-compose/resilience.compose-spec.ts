@@ -4,6 +4,8 @@ import {
   legacyParseBody,
 } from './helpers/acl';
 import {
+  restartService,
+  serviceLogs,
   startService,
   stopService,
   waitForServiceHealthy,
@@ -34,12 +36,7 @@ describe('E2E Compose - resiliencia', () => {
     ]);
   });
 
-  it.skip('documento cifrado -> ENCRYPTED_PDF y mensaje en ocr.jobs.dlq (B1)', async () => {
-    // B1: el Worker usa InMemoryArtifactStorage (por proceso) y la ACL usa
-    // UnconfiguredArtifactStorage, que responde 503 antes de crear el job.
-    // Sin almacenamiento compartido no se puede llegar al motor Scribe ni
-    // publicar el fallo permanente ENCRYPTED_PDF en la DLQ. Este test queda
-    // listo para ejecutarse cuando #45 enlace S3/MinIO en OCR y ACL.
+  it('documento cifrado -> ENCRYPTED_PDF y mensaje en ocr.jobs.dlq', async () => {
     const externalReference = newCorrelationId('encrypted');
     const response = await aclParse(
       aclToken,
@@ -57,8 +54,8 @@ describe('E2E Compose - resiliencia', () => {
   });
 
   it('agota reintentos y deja el mensaje del job en ocr.jobs.dlq', async () => {
-    // B1 impide el caso cifrado; este test ejercita el mismo camino real de
-    // DLQ con un artefacto que el Worker no puede leer.
+    // Ejercita el mismo camino real de DLQ con un artefacto que el Worker
+    // no puede leer.
     const externalReference = newCorrelationId('dlq');
     const created = await createJob(ocrToken, {
       artifact_ref: `e2e/missing-${externalReference}.pdf`,
@@ -82,21 +79,16 @@ describe('E2E Compose - resiliencia', () => {
     expect(status.error_code).toBe('INTERNAL');
   });
 
-  it('la ACL falla rápido con ENGINE_UNAVAILABLE cuando ocr-api está detenido (breaker enmascarado por B1)', async () => {
-    // B1 enmascara ADR-0008: la ACL falla en UnconfiguredArtifactStorage
-    // antes de llamar a OcrApiClient, así que este test verifica el contrato
-    // público de fallo rápido, no la apertura del circuito.
-    const body = legacyParseBody(
-      fixtureBase64('text.pdf'),
-      newCorrelationId('breaker'),
-    );
+  it('el circuit breaker de la ACL se abre tras fallos consecutivos', async () => {
+    const externalReference = newCorrelationId('breaker');
+    const body = legacyParseBody(fixtureBase64('text.pdf'), externalReference);
 
     try {
       stopService('ocr-api');
       await waitForServiceStopped('ocr-api');
 
       const samples = [];
-      for (let attempt = 0; attempt < 3; attempt += 1) {
+      for (let attempt = 0; attempt < 6; attempt += 1) {
         samples.push(await aclParse(aclToken, body));
       }
 
@@ -105,17 +97,18 @@ describe('E2E Compose - resiliencia', () => {
         expect(errorCodeOf(sample.json)).toBe('ENGINE_UNAVAILABLE');
         expect(sample.ms).toBeLessThan(5_000);
       }
+
+      const logs = serviceLogs('acl');
+      expect(logs).toContain('circuit_breaker_open');
+      expect(logs).toContain('circuit_breaker_rejected');
+      expect(logs).toContain(`"correlation_id":"${externalReference}"`);
     } finally {
       startService('ocr-api');
       await waitForServiceHealthy('ocr-api', 180_000);
+      // El breaker vive en memoria del proceso; reiniciar la ACL restaura
+      // el estado cerrado para las suites siguientes.
+      restartService('acl');
+      await waitForServiceHealthy('acl', 180_000);
     }
-  });
-
-  it.skip('el circuit breaker de la ACL se abre tras fallos consecutivos (B1)', async () => {
-    // Requiere B1 resuelto para que parse() supere el almacenamiento y llegue
-    // a OcrApiClient. Con ocr-api detenido, tras ACL_CB_VOLUME_THRESHOLD
-    // fallos el breaker debe abrirse y las llamadas siguientes deben fallar
-    // con ENGINE_UNAVAILABLE sin agotar ACL_TIMEOUT_MS. Además hay que
-    // comprobar en los logs de la ACL que el rechazo proviene del breaker.
   });
 });

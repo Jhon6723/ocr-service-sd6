@@ -3,24 +3,37 @@ import { aclClient } from './helpers/env';
 import { fixtureBase64 } from './helpers/fixtures';
 import { fetchToken } from './helpers/http';
 import { newCorrelationId } from './helpers/jobs';
+import { serviceLogs } from './helpers/docker';
 import {
   declareProbeQueue,
   deleteQueue,
   waitForQueueMessage,
 } from './helpers/rabbitmq';
+import { waitFor } from './helpers/wait';
 
 jest.setTimeout(300_000);
 
+async function waitForCorrelatedLog(
+  service: string,
+  correlationId: string,
+  jobId: string,
+): Promise<void> {
+  await waitFor(
+    `${service} logs with correlation_id=${correlationId} and job_id=${jobId}`,
+    async () => {
+      const logs = serviceLogs(service);
+      return logs.includes(`"correlation_id":"${correlationId}"`) &&
+        logs.includes(`"job_id":"${jobId}"`)
+        ? true
+        : null;
+    },
+    60_000,
+    1_000,
+  );
+}
+
 describe('E2E Compose - camino feliz', () => {
-  it.skip('PDF -> texto + PDF buscable + OcrCompleted en RabbitMQ (B1/B2)', async () => {
-    // B1: no hay adaptador S3/MinIO en OCR ni en ACL. La ACL falla en
-    // UnconfiguredArtifactStorage y el Worker no comparte el artefacto
-    // (InMemoryArtifactStorage es por proceso), por lo que no puede producir
-    // ni recuperar el PDF buscable.
-    // B2: el texto OCR no se persiste en PostgreSQL; el resultado de
-    // GET /v1/ocr/jobs/{id}/result queda limitado al adaptador in-memory.
-    // El test queda escrito contra los endpoints reales, sin mocks ni S3
-    // simulado, y se habilitará cuando #45 y la persistencia de B2 estén.
+  it('PDF -> texto + PDF buscable + OcrCompleted y correlación de punta a punta', async () => {
     const token = await fetchToken(aclClient);
     const externalReference = newCorrelationId('happy');
     const probeQueue = await declareProbeQueue(
@@ -45,7 +58,9 @@ describe('E2E Compose - camino feliz', () => {
 
       expect(legacy.text).toEqual(expect.stringContaining('Hola OCR E2E'));
       expect(typeof legacy.archive_base64).toBe('string');
+      expect(legacy.job_id).toEqual(expect.any(String));
 
+      const jobId = legacy.job_id as string;
       const archive = Buffer.from(
         legacy.archive_base64 as string,
         'base64',
@@ -64,6 +79,16 @@ describe('E2E Compose - camino feliz', () => {
       );
 
       expect(event.messageId).toEqual(expect.any(String));
+      expect(event.json).toMatchObject({
+        job_id: jobId,
+        correlation_id: externalReference,
+      });
+
+      await Promise.all([
+        waitForCorrelatedLog('acl', externalReference, jobId),
+        waitForCorrelatedLog('ocr-api', externalReference, jobId),
+        waitForCorrelatedLog('ocr-worker', externalReference, jobId),
+      ]);
     } finally {
       await deleteQueue(probeQueue);
     }

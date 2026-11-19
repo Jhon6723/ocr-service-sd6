@@ -4,8 +4,10 @@ Scaffold del servicio OCR con arquitectura de cuatro capas, entradas separadas p
 
 ## Requisitos
 
-- Node.js 20
+- Node.js 20 para compilar y probar `ocr-service`.
+- Node.js 22 para construir la ACL en el host (`../acl-service` declara `>=22 <23`); las imágenes Docker ya usan Node 22.
 - npm
+- Repositorios hermanos `../acl-service` y `../paperless-legacy` para el arranque con build local.
 
 ## Instalación
 
@@ -15,19 +17,19 @@ npm install
 
 ## Stack completo con Docker Compose
 
-El `docker-compose.yml` raíz levanta PostgreSQL, RabbitMQ, Keycloak, el almacenamiento S3-compatible, la ACL, Paperless-ngx, Kong, la API OCR, el relay y el Worker. Las variables de entorno de desarrollo están documentadas en [`.env.example`](.env.example); cópielo a `.env` antes de cambiar valores:
+El `docker-compose.yml` raíz construye la ACL y Paperless-ngx desde los repositorios hermanos y levanta PostgreSQL, RabbitMQ, Keycloak, el almacenamiento S3-compatible, la ACL, Paperless-ngx, Kong, la API OCR, el relay y el Worker. Las variables de entorno de desarrollo están documentadas en [`.env.example`](.env.example); cópielo a `.env` antes de cambiar valores:
 
 ```bash
 cp .env.example .env
 ```
 
-Arranque con las imágenes indicadas en `ACL_IMAGE` y `PAPERLESS_IMAGE`:
+Arranque completo con un solo comando (construye las imágenes locales y espera los healthchecks):
 
 ```bash
-docker compose up -d --wait
+docker compose up -d --build --wait
 ```
 
-Arranque con las imágenes locales construidas desde los repositorios hermanos `../acl-service` y `../paperless-legacy`:
+`docker-compose.local-build.yml` se conserva para fijar explícitamente las mismas imágenes locales; ya no es obligatorio:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.local-build.yml up -d --build --wait
@@ -39,14 +41,31 @@ Para detener el stack:
 docker compose down
 ```
 
-Los valores por defecto son de desarrollo (credenciales de Keycloak, PostgreSQL, RabbitMQ y MinIO/Silo). No use secretos reales en `.env` ni en el repositorio. El bucket S3-compatible se crea con el job `minio-init`; la API y el Worker esperan a que termine.
+Los valores por defecto son de desarrollo (credenciales de Keycloak, PostgreSQL, RabbitMQ y MinIO/S3). No use secretos reales en `.env` ni en el repositorio. El bucket S3-compatible se crea con el job `minio-init`; la API, el Worker y la ACL esperan a que termine.
+
+### Variables de entorno
+
+`.env.example` es la lista completa; este resumen agrupa las variables que cambian el comportamiento del stack:
+
+| Grupo | Variables principales | Uso |
+| --- | --- | --- |
+| Imágenes | `ACL_IMAGE`, `PAPERLESS_IMAGE` | Nombres de las imágenes construidas desde los repositorios hermanos. |
+| OCR PostgreSQL | `OCR_DB_NAME`, `OCR_DB_USER`, `OCR_DB_PASSWORD`, `OCR_DB_PORT` | Base `ocr` y puerto publicado `55432`; el compose construye `DATABASE_URL`. |
+| RabbitMQ | `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS`, `RABBITMQ_PORT`, `RABBITMQ_MANAGEMENT_PORT` | Broker, consola de gestión y credenciales de desarrollo. |
+| OCR API | `OCR_API_PORT`, `OCR_JWT_ISSUER`, `OCR_JWT_AUDIENCE`, `OCR_JWT_JWKS_URL` | Puerto de la API y validación JWT/JWKS con scope `ocr`. |
+| ACL | `ACL_TIMEOUT_MS`, `ACL_POLL_INTERVAL_MS`, `ACL_JWT_*`, `OCR_OAUTH_*`, `OCR_MAX_FILE_BYTES` | Validación JWT de entrada, token de salida OAuth2 y timeout de polling al OCR. |
+| S3/MinIO | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`, `S3_FORCE_PATH_STYLE` | Bucket compartido por ACL, API y Worker; `minio-init` lo crea. |
+| Paperless-ngx | `PAPERLESS_DB_PASSWORD`, `PAPERLESS_ADMIN_*`, `PAPERLESS_ACL_URL`, `PAPERLESS_ACL_SCORE`, `PAPERLESS_ACL_TIMEOUT`, `PAPERLESS_ACL_OAUTH_*` | Parser delgado y llamada OAuth2 a la ACL. |
+| Keycloak | `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_HOSTNAME` | IdP y realm `paperless-ocr`. |
+| Kong | `KONG_PROXY_PORT`, `KONG_ADMIN_PORT`, `KONG_LOG_LEVEL` | Proxy de Fase 1 delante de Paperless. |
+| Relay del outbox | `OUTBOX_RELAY_POLL_INTERVAL_MS`, `OUTBOX_RELAY_BATCH_SIZE`, `OUTBOX_RELAY_MAX_ATTEMPTS`, `RABBITMQ_PUBLISH_TIMEOUT_MS` | Polling, tamaño de lote y reintentos de publicación. |
 
 ### Escalado del Worker
 
 `ocr-worker` no publica puertos al host ni fija `container_name`, así que puede escalarse sin cambios:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.local-build.yml up -d --scale ocr-worker=2 --wait
+docker compose up -d --scale ocr-worker=2 --wait
 docker compose ps
 ```
 
@@ -67,7 +86,8 @@ npm run verify:scaling
 | `npm test` | Ejecuta las pruebas unitarias con Jest. |
 | `npm run test:cov` | Ejecuta las pruebas unitarias con cobertura. |
 | `npm run typecheck` | Verifica tipos sin emitir archivos. |
-| `npm run test:e2e` | Ejecuta las pruebas e2e de la API. |
+| `npm run test:e2e` | Ejecuta la suite E2E de la API y después la suite E2E contra el stack Compose. |
+| `npm run test:e2e:api` | Ejecuta solo las pruebas e2e de la API, sin contenedores. |
 | `npm run test:e2e:compose` | Levanta el stack Compose y ejecuta la suite E2E contra los contenedores reales. |
 | `npm run test:integration` | Ejecuta las pruebas de integración contra PostgreSQL y RabbitMQ. |
 | `npm run verify:logs` | Verifica el correlation_id de punta a punta en API, relay y Worker. |
@@ -266,7 +286,7 @@ curl -i http://localhost:3000/v1/ocr/jobs/<job-id> \
 
 #### Object storage S3-compatible (ADR-0009)
 
-El almacenamiento de binarios sigue el patrón claim check: la ACL sube el documento de entrada y el contrato transporta solo artifact_ref; el worker descarga por referencia y sube el PDF buscable como outputs/{job_id}/archive.pdf. Con S3_ENDPOINT configurado se enlaza el adaptador S3 real (@aws-sdk/client-s3); sin él se mantiene el adaptador in-memory para pruebas y desarrollo sin contenedor.
+El almacenamiento de binarios sigue el patrón claim check: la ACL sube el documento de entrada, el contrato transporta solo `artifact_ref` y el Worker descarga por referencia y sube el PDF buscable como `outputs/{job_id}/archive.pdf`. La ACL y el Worker enlazan el adaptador S3 real (`@aws-sdk/client-s3`) cuando `S3_ENDPOINT` está configurado; sin esa variable la API y el Worker mantienen el adaptador in-memory para pruebas, mientras la ACL falla de forma controlada porque el claim check compartido es obligatorio.
 
 | Variable | Descripción |
 | --- | --- |
@@ -284,7 +304,7 @@ El compose levanta MinIO en los puertos 9000 (API) y 9001 (consola) con credenci
 npm run start:worker
 ```
 
-Inicializa el contexto de NestJS del Worker, valida `RABBITMQ_URL`, declara la topología AMQP y consume `ocr.jobs.queue` con `prefetch=1` y ACK/NACK manual. Los errores inesperados durante el procesamiento (p. ej. una caída temporal de PostgreSQL) republican el mensaje en `ocr.jobs.retry.queue` para su reintento con backoff; los mensajes con formato inválido o cuyo job no existe o no es procesable se envían a la DLQ. Ante `SIGINT` o `SIGTERM` cancela el consumidor, espera el trabajo en curso y cierra el canal y la conexión. Con `OCR_ENGINE=scribe` (valor del compose) el consumidor ejecuta Scribe.js en un proceso hijo aislado mediante `ScribeOcrEngine`; sin la variable se usa el adaptador `UnavailableOcrEngine` que falla controlado. El almacenamiento sigue la misma selección por entorno: S3 real con `S3_ENDPOINT` o el adaptador in-memory del scaffold cuando no está configurado.
+Inicializa el contexto de NestJS del Worker, valida `RABBITMQ_URL`, declara la topología AMQP y consume `ocr.jobs.queue` con `prefetch=1` y ACK/NACK manual. Los errores inesperados durante el procesamiento (p. ej. una caída temporal de PostgreSQL) republican el mensaje en `ocr.jobs.retry.queue` para su reintento con backoff; los mensajes con formato inválido o cuyo job no existe o no es procesable se envían a la DLQ. Ante `SIGINT` o `SIGTERM` cancela el consumidor, espera el trabajo en curso y cierra el canal y la conexión. Con `OCR_ENGINE=scribe` (valor del compose) el consumidor ejecuta Scribe.js en un proceso hijo aislado mediante `ScribeOcrEngine`; sin la variable se usa el adaptador `UnavailableOcrEngine` que falla controlado. El almacenamiento sigue la misma selección por entorno: S3 real con `S3_ENDPOINT` o el adaptador in-memory del scaffold cuando no está configurado. Antes de invocar a Scribe, el runner rechaza PDFs con diccionario `/Encrypt` para que un documento protegido termine como `ENCRYPTED_PDF` en la DLQ en lugar de producir texto vacío.
 
 ### Relay del outbox
 
@@ -329,11 +349,12 @@ El proyecto incluye:
 - Publicador `amqplib` y consumidor AMQP alineados con la topología y los contratos de ADR-0006, con deduplicación por `messageId` y cierre ordenado.
 - Entradas separadas para API, Worker, relay y administración.
 - Healthchecks básicos de la API.
+- Logs JSON de una línea con `correlation_id` y `job_id` en ACL, API, relay y Worker.
 - Pruebas unitarias, arquitectónicas, e2e de API y e2e de Compose.
 
 Los adaptadores in-memory solo sirven para pruebas y para ejecutar el scaffold sin infraestructura: los caminos reales se seleccionan por entorno — PostgreSQL con DATABASE_URL, RabbitMQ con RABBITMQ_URL, S3-compatible con S3_ENDPOINT y Scribe.js con OCR_ENGINE=scribe. Sin esas variables el motor temporal falla de forma controlada con ENGINE_UNAVAILABLE.
 
-El Worker consume mensajes reales y ejecuta `ProcessJobUseCase` con los adaptadores seleccionados por entorno. El resultado OCR se persiste en PostgreSQL (texto, páginas y warnings), y la suite de Compose cubre seguridad, rollback y resiliencia, mientras que `verify:scaling` verifica el escalado del Worker. El camino feliz y el caso de documento cifrado siguen omitidos por B1/B2: falta el adaptador S3 en la ACL y el evento `OcrCompleted` no transporta el texto OCR. Falta únicamente el consumidor de Search. La integración AMQP cubre topología, confirms, enrutamiento de reintento, deduplicación y cierre ordenado.
+El Worker consume mensajes reales y ejecuta `ProcessJobUseCase` con los adaptadores seleccionados por entorno. El resultado OCR se persiste en PostgreSQL (texto, páginas y warnings). La suite de Compose cubre el camino feliz con texto y PDF buscable, la publicación de `OcrCompleted`, la correlación en ACL/API/Worker (`verify:logs` añade el relay), seguridad con Keycloak, rollback, DLQ, documento cifrado, apertura del circuit breaker y consumo con dos réplicas del Worker. El evento `OcrCompleted` todavía no transporta el texto OCR (B2), así que el futuro servicio de Búsqueda deberá resolver `artifact_ref` o esperar un cambio de contrato. Falta únicamente el consumidor de Search. La integración AMQP cubre topología, confirms, enrutamiento de reintento, deduplicación y cierre ordenado.
 
 Quedan NO verificados: la caída y recuperación real del contenedor RabbitMQ con worker y relay en ejecución, el timeout de confirmación con un broker que acepta la conexión pero deja de confirmar, el crash del relay después de confirmar y antes de marcar `PUBLISHED`, y el consumidor de Search. No hay reconexión automática ni `amqp-connection-manager`; si el broker cae, hay que reiniciar el proceso bajo supervisión.
 
@@ -347,10 +368,16 @@ Unitarias y arquitectónicas:
 npm test
 ```
 
-E2E de la API sin contenedores (NestJS real desde `AppModule` y `supertest`):
+Suite E2E completa: primero la API sin contenedores (NestJS real desde `AppModule` y `supertest`) y después el stack Compose real:
 
 ```bash
 npm run test:e2e
+```
+
+Solo la API, sin contenedores:
+
+```bash
+npm run test:e2e:api
 ```
 
 Integración contra PostgreSQL y RabbitMQ locales (requiere las variables descritas en la sección de migraciones):
@@ -371,7 +398,7 @@ El script de arranque levanta el stack con `--wait` y `ocr-worker=1`. Variables 
 - `E2E_COMPOSE_BUILD=1`: agrega `--build` al arranque.
 - `E2E_COMPOSE_BASE_ONLY=1`: usa solo `docker-compose.yml`, sin el override local.
 
-La suite cubre seguridad con Keycloak real (token inválido, scope/audience cruzado y token válido), rollback del parser con `PAPERLESS_ACL_SCORE=0`, DLQ de RabbitMQ y el contrato de fallo rápido de la ACL con `ENGINE_UNAVAILABLE`. El camino feliz y el caso de documento cifrado están escritos pero quedan con `it.skip` mientras B1/B2 sigan abiertos; los motivos y lo que falta implementar están en [`docs/bloqueos-e2e-fase1.md`](docs/bloqueos-e2e-fase1.md). No se simulan S3, texto OCR ni resultados.
+La suite cubre seguridad con Keycloak real (token inválido, scope/audience cruzado y token válido), rollback del parser con `PAPERLESS_ACL_SCORE=0`, DLQ de RabbitMQ, camino feliz con texto y PDF buscable, correlación de logs, documento cifrado, apertura del circuit breaker y pool de dos Workers. No se simulan S3, texto OCR ni resultados; los detalles del entorno están en [`docs/bloqueos-e2e-fase1.md`](docs/bloqueos-e2e-fase1.md).
 
 Verificación del correlation_id de punta a punta:
 

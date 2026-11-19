@@ -118,6 +118,21 @@ export function startService(service: string): void {
   compose(['start', service], { timeoutMs: 120_000 });
 }
 
+export function getContainerLogs(id: string): string {
+  return execFileSync('docker', ['logs', id], {
+    encoding: 'utf8',
+    maxBuffer: 20 * 1024 * 1024,
+  });
+}
+
+export function serviceLogs(service: string): string {
+  return compose(['logs', '--no-color', '--no-log-prefix', service]);
+}
+
+export function restartService(service: string): void {
+  compose(['restart', service], { timeoutMs: 120_000 });
+}
+
 export function execInService(
   service: string,
   command: string[],

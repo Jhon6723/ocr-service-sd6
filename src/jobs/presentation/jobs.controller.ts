@@ -23,6 +23,8 @@ import {
   updateLogContext,
 } from '../../shared/logging/log-context';
 import { parseCreateJobBody } from './dto/create-job.dto';
+import { JobNotFoundError } from '../application/errors/job-not-found.error';
+import { isJobId } from './job-id';
 import type {
   CreateJobResponse,
   JobResultResponse,
@@ -77,6 +79,10 @@ export class JobsController {
     updateLogContext({ jobId: id });
     this.logger.log(`OCR result requested for job ${id}`);
 
+    if (!isJobId(id)) {
+      throw new JobNotFoundError(id);
+    }
+
     const result = await this.getJobResultUseCase.execute({ jobId: id });
 
     return toJobResultResponse(result);
@@ -86,6 +92,10 @@ export class JobsController {
   async status(@Param('id') id: string): Promise<JobStatusResponse> {
     updateLogContext({ jobId: id });
     this.logger.log(`OCR status requested for job ${id}`);
+
+    if (!isJobId(id)) {
+      throw new JobNotFoundError(id);
+    }
 
     const result = await this.getJobStatusUseCase.execute({ jobId: id });
 

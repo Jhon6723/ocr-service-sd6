@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
@@ -94,15 +95,29 @@ describe('OCR jobs endpoints (e2e)', () => {
   });
 
   it('returns 404 for an unknown job', async () => {
+    const unknownJobId = randomUUID();
     const response = await authed(request(app.getHttpServer()).get(
-      '/v1/ocr/jobs/missing-job',
+      `/v1/ocr/jobs/${unknownJobId}`,
     ));
 
     expect(response.status).toBe(404);
     expect(response.body).toEqual({
       statusCode: 404,
       error_code: 'JOB_NOT_FOUND',
-      message: 'OcrJob not found: missing-job',
+      message: `OcrJob not found: ${unknownJobId}`,
+    });
+  });
+
+  it('returns 404 for a malformed job id without reaching the repository', async () => {
+    const response = await authed(request(app.getHttpServer()).get(
+      '/v1/ocr/jobs/not-a-uuid',
+    ));
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({
+      statusCode: 404,
+      error_code: 'JOB_NOT_FOUND',
+      message: 'OcrJob not found: not-a-uuid',
     });
   });
 
@@ -127,11 +142,12 @@ describe('OCR jobs endpoints (e2e)', () => {
   });
 
   it('returns the result of a SUCCEEDED job', async () => {
-    const job = createJob('succeeded-job');
+    const jobId = randomUUID();
+    const job = createJob(jobId);
     job.markQueued();
     job.markProcessing();
     job.markSucceeded({
-      resultRef: 'results/succeeded-job.pdf',
+      resultRef: `results/${jobId}.pdf`,
       text: 'recognized text',
       pageCount: 2,
       warnings: ['low confidence'],
@@ -139,14 +155,14 @@ describe('OCR jobs endpoints (e2e)', () => {
     await repository.save(job);
 
     const response = await authed(request(app.getHttpServer()).get(
-      '/v1/ocr/jobs/succeeded-job/result',
+      `/v1/ocr/jobs/${jobId}/result`,
     ));
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual({
-      job_id: 'succeeded-job',
+      job_id: jobId,
       status: 'SUCCEEDED',
-      result_ref: 'results/succeeded-job.pdf',
+      result_ref: `results/${jobId}.pdf`,
       text: 'recognized text',
       page_count: 2,
       warnings: ['low confidence'],
@@ -154,14 +170,15 @@ describe('OCR jobs endpoints (e2e)', () => {
   });
 
   it('returns 409 when the job finished without a result', async () => {
-    const job = createJob('failed-job');
+    const jobId = randomUUID();
+    const job = createJob(jobId);
     job.markQueued();
     job.markProcessing();
     job.markFailedPermanently(OcrErrorCode.EncryptedPdf, 'encrypted pdf');
     await repository.save(job);
 
     const response = await authed(request(app.getHttpServer()).get(
-      '/v1/ocr/jobs/failed-job/result',
+      `/v1/ocr/jobs/${jobId}/result`,
     ));
 
     expect(response.status).toBe(409);
@@ -174,19 +191,20 @@ describe('OCR jobs endpoints (e2e)', () => {
   });
 
   it('maps DEAD_LETTERED to FAILED while preserving the error code', async () => {
-    const job = createJob('dead-lettered-job');
+    const jobId = randomUUID();
+    const job = createJob(jobId);
     job.markQueued();
     job.markDeadLetteredFromQueue(OcrErrorCode.OcrTimeout, 'exhausted');
     await repository.save(job);
 
     const response = await authed(request(app.getHttpServer()).get(
-      '/v1/ocr/jobs/dead-lettered-job',
+      `/v1/ocr/jobs/${jobId}`,
     ));
 
     expect(response.status).toBe(200);
     expect(response.body).toEqual(
       expect.objectContaining({
-        job_id: 'dead-lettered-job',
+        job_id: jobId,
         status: 'FAILED',
         error_code: 'OCR_TIMEOUT',
       }),
