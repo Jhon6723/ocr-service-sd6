@@ -65,7 +65,9 @@ Decisión acordada por el equipo (2026-11-08): se elige **Kong Gateway** (en mod
 
 1. Spike ejecutado: Kong Gateway OSS 3.9.4 en Docker Compose, modo DB-less con `kong.yml` versionado, ruteo por path, health checks activos y pasivos y plugins de borde. La evidencia reproducible está en [`../pocs/kong-poc/`](../pocs/kong-poc/README.md).
 2. ADR registrado en [`adr/0011-kong-gateway.md`](adr/0011-kong-gateway.md), estado Propuesto, y enlazado desde [`decisions.md`](decisions.md).
-3. Pendiente: integrar Keycloak real y definir la rotación de claves públicas (el plugin jwt de Kong OSS no descarga JWKS), validar audience en el borde, definir la política de rate limiting para varias réplicas, añadir TLS y ejecutar pruebas de carga. La autorización por alcance sigue dentro de cada servicio.
+3. Resuelto (2026-11-19): la autenticación queda delegada a cada servicio (validación JWT/JWKS completa dentro del servicio destino) y Kong actúa como router puro; la brecha de JWKS del ADR-0011 queda cerrada por esa delegación.
+4. Ubicación de la configuración (2026-11-19): el `kong.yml` versionado y los recursos de despliegue del gateway viven en este repositorio bajo el directorio `gateway/`. No se crea un repositorio aparte: mientras Kong sea un artefacto declarativo DB-less (un YAML sin proceso de build ni plugins custom), un repositorio propio sería ceremonia sin beneficio. La ubicación no genera dependencia de código ni de runtime — el YAML referencia a los servicios por nombre DNS en la capstone-network — solo una coordinación de equipo (los cambios de rutas entran por MR a este repositorio, igual que el resto de la configuración del sistema). Si en el futuro el gateway compila plugins propios (Lua, Go) con ciclo de vida independiente, se gradúa a repositorio dedicado.
+5. Pendiente: definir la política de rate limiting para varias réplicas, añadir TLS y ejecutar pruebas de carga. La autorización por alcance sigue dentro de cada servicio.
 
 ## Referencias
 
