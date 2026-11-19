@@ -1,6 +1,6 @@
 # ADR-0015: Metadatos documentales y permisos propagados por el contrato de jobs hacia OcrCompleted
 
-- Estado: Propuesto
+- Estado: Aceptado
 - Fecha de registro: 2026-11-19
 - Decisores: Equipo del capstone
 - Alcance: contratos entre paperless-legacy (plugin), acl-service, ocr-service y search-service (Fase 2).
