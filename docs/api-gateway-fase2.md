@@ -17,7 +17,7 @@ Bajo esta decisión, el papel de un API Gateway (Kong, NGINX o Traefik) en la Fa
 | Función del gateway | Detalle en el Capstone |
 | --- | --- |
 | Punto único de entrada HTTP | La SPA existente de Paperless-ngx se sirve y comunica a través de una única URL base sin acoplarse a las direcciones internas del Microservicio de Búsqueda ni del monolito. |
-| Validación de identidad en el borde | Verifica firma y expiración de tokens JWT contra las claves públicas del IdP (JWKS de Keycloak) en las rutas modernizadas. Los tokens service-to-service entre plugin, ACL y OCR se siguen validando dentro de cada servicio por alcance (ver [`modelo-autenticacion-ocr.md`](modelo-autenticacion-ocr.md)). |
+| Validación de identidad | **Delegada a cada servicio** (decisión 2026-11-19): cada servicio valida su propio JWT contra el JWKS de Keycloak con su audience y scope, como ya funciona en ACL y OCR. Kong no valida tokens: el plugin jwt de Kong OSS no descarga JWKS y exigiría claves embebidas con un procedimiento de rotación, complejidad que no compensa un filtro redundante. |
 | Enrutamiento por reglas | Dirige las rutas de ingesta y gestión documental hacia el monolito Paperless-ngx y las rutas de consulta (/v1/search/* o endpoints equivalentes) hacia el balanceador del Microservicio de Búsqueda. |
 | Inyección de correlation_id | Genera o propaga el identificador de correlación que la revisión 12FA del C2 exige para correlacionar logs JSON entre servicios (brecha B9 del análisis C3). |
 | Límites y políticas de borde | Tamaño máximo del body para la subida de documentos (refuerzo del OCR_MAX_FILE_BYTES de la PoC), rate limiting, CORS y logs de acceso. |
@@ -38,7 +38,7 @@ Dos líneas rojas ya registradas en la documentación del equipo:
 ## 4. Cómo encaja con el resto del diseño
 
 - **Con el monolito durante la coexistencia:** el propio diagrama de la fase 2 del PO dibuja el tráfico externo repartido entre el monolito y los servicios nuevos; el gateway es quien hace ese reparto a nivel HTTP, complementario al Strangler Fig por score que opera dentro del pipeline del worker.
-- **Con el IdP (Keycloak):** el gateway hace la validación estructural del token externo (firma, issuer, audience, expiración); cada servicio mantiene su propia validación de alcance para las llamadas service-to-service (tokens por scope acl y ocr, como en la PoC).
+- **Con el IdP (Keycloak):** cada servicio mantiene su propia validación completa del JWT (firma, issuer, audience, expiración y scope) contra el JWKS del realm; el gateway no valida tokens y se limita al enrutamiento y las políticas de borde (decisión 2026-11-19, ver decisions.md).
 - **Con el service discovery:** el gateway consulta el estado de las réplicas para enrutar solo a instancias sanas; los health checks liveness/readiness definidos en C3-2 y C3-1 son la fuente de esa información.
 - **Con la observabilidad del C2:** al inyectar correlation_id en el borde, todos los logs JSON downstream (ACL, API OCR, worker) pueden correlacionarse en la plataforma de logs del entorno.
 
@@ -65,7 +65,9 @@ Decisión acordada por el equipo (2026-11-08): se elige **Kong Gateway** (en mod
 
 1. Spike ejecutado: Kong Gateway OSS 3.9.4 en Docker Compose, modo DB-less con `kong.yml` versionado, ruteo por path, health checks activos y pasivos y plugins de borde. La evidencia reproducible está en [`../pocs/kong-poc/`](../pocs/kong-poc/README.md).
 2. ADR registrado en [`adr/0011-kong-gateway.md`](adr/0011-kong-gateway.md), estado Propuesto, y enlazado desde [`decisions.md`](decisions.md).
-3. Pendiente: integrar Keycloak real y definir la rotación de claves públicas (el plugin jwt de Kong OSS no descarga JWKS), validar audience en el borde, definir la política de rate limiting para varias réplicas, añadir TLS y ejecutar pruebas de carga. La autorización por alcance sigue dentro de cada servicio.
+3. Resuelto (2026-11-19): la autenticación queda delegada a cada servicio (validación JWT/JWKS completa dentro del servicio destino) y Kong actúa como router puro; la brecha de JWKS del ADR-0011 queda cerrada por esa delegación.
+4. Ubicación de la configuración (2026-11-19): el `kong.yml` versionado y los recursos de despliegue del gateway viven en este repositorio bajo el directorio `gateway/`. No se crea un repositorio aparte: mientras Kong sea un artefacto declarativo DB-less (un YAML sin proceso de build ni plugins custom), un repositorio propio sería ceremonia sin beneficio. La ubicación no genera dependencia de código ni de runtime — el YAML referencia a los servicios por nombre DNS en la capstone-network — solo una coordinación de equipo (los cambios de rutas entran por MR a este repositorio, igual que el resto de la configuración del sistema). Si en el futuro el gateway compila plugins propios (Lua, Go) con ciclo de vida independiente, se gradúa a repositorio dedicado.
+5. Pendiente: definir la política de rate limiting para varias réplicas, añadir TLS y ejecutar pruebas de carga. La autorización por alcance sigue dentro de cada servicio.
 
 ## Referencias
 
