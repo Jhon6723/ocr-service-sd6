@@ -15,13 +15,43 @@ docker run --rm --entrypoint sh "$CANDIDATE_IMAGE" -c '
   test -f dist/jobs/infrastructure/ocr/scribe-runner.mjs
 '
 
-# Booting the API without env must fail fast with a clean config diagnostic
-# (the app validates the environment before connecting to any dependency).
-output="$(docker run --rm --network none "$CANDIDATE_IMAGE" 2>&1 || true)"
-printf '%s\n' "$output" | grep -qiE 'config|environment|env' || {
-  echo 'API did not produce the expected configuration diagnostic' >&2
-  printf '%s\n' "$output" >&2
-  exit 1
+# The API boots with defaults and exposes GET /health/live. With the network
+# disabled only container loopback is available, so the liveness probe runs
+# inside the container via docker exec.
+container=
+cleanup() {
+  status=$?
+  trap - EXIT
+  if [ -n "$container" ]; then
+    if [ "$status" -ne 0 ]; then
+      docker logs "$container" >&2 || true
+    fi
+    docker rm --force "$container" > /dev/null || true
+  fi
+  exit "$status"
 }
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
-echo 'OCR image smoke passed: entrypoints present and config validation works'
+container="$(docker run --detach --network none "$CANDIDATE_IMAGE")"
+
+attempt=0
+while [ "$attempt" -lt 30 ]; do
+  if [ "$(docker inspect --format '{{.State.Running}}' "$container")" != true ]; then
+    echo 'API exited before becoming live' >&2
+    exit 1
+  fi
+  if docker exec "$container" node -e "
+    fetch('http://127.0.0.1:3000/health/live')
+      .then((r) => process.exit(r.status === 200 ? 0 : 1))
+      .catch(() => process.exit(1));
+  "; then
+    echo 'OCR image started and /health/live returned 200 (network disabled)'
+    exit 0
+  fi
+  attempt=$((attempt + 1))
+  sleep 1
+done
+
+echo 'API liveness did not pass within 30 attempts' >&2
+exit 1
