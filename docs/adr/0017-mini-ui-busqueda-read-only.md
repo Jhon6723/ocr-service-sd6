@@ -14,12 +14,12 @@ Además, el requisito de resiliencia de la fase — la búsqueda debe seguir fun
 
 ## Decisión
 
-Se construye una **mini UI de búsqueda de solo lectura**: una página estática mínima (HTML + JavaScript sin framework ni paso de build) que consume GET /v1/search y GET /v1/suggest del Microservicio de Búsqueda a través de Kong Gateway.
+Se construye una **mini UI de búsqueda de solo lectura**: una aplicación **Next.js con React** que consume GET /v1/search y GET /v1/suggest del Microservicio de Búsqueda a través de Kong Gateway.
 
 Alcance acotado:
 
-- Solo lectura: caja de búsqueda con autocompletado, lista de resultados con fragmentos resaltados y enlace al documento. Sin subida de documentos, sin gestión: la SPA de Paperless-ngx sigue siendo la interfaz del sistema documental.
-- La página vive en el repositorio search-service como assets estáticos y la sirve el propio proceso del servicio (o un nginx mínimo dentro del mismo despliegue); no se crea un proyecto frontend independiente.
+- Solo lectura: caja de búsqueda con autocompletado, lista de resultados con fragmentos resaltados, selector de modo (fulltext/semantic/hybrid) y enlace al documento. Sin subida de documentos, sin gestión: la SPA de Paperless-ngx sigue siendo la interfaz del sistema documental.
+- La aplicación vive en el repositorio search-service bajo un subdirectorio propio (p. ej. web/), como paquete Next.js con su toolchain; no se crea un repositorio frontend independiente. Se despliega como un contenedor adicional en la capstone-network (build standalone de Next.js).
 - Autenticación desde el navegador mediante OIDC Authorization Code + PKCE contra el realm paperless-ocr de Keycloak, con un cliente público nuevo search-ui. Para desarrollo y demo local se acepta como fallback documentado la inyección manual de un token; PKCE queda como camino definitivo.
 - El tráfico del navegador entra por Kong (coherente con el rol del gateway como único punto de entrada externo).
 
@@ -27,9 +27,10 @@ Esta decisión **revisa y acota** la de 2026-11-08: la prohibición de UI nueva 
 
 ## Alternativas consideradas
 
-- **A. Mini UI estática con PKCE (elegida).** Demuestra el servicio en pantalla, sin build de frontend, con auth estándar OIDC y coherente con el gateway como punto de entrada.
+- **A. Aplicación Next.js/React (elegida).** Demuestra el servicio en pantalla con un stack frontend mantenible y familiar para el equipo; React permite crecer la UI si el alcance cambia sin reescribirla.
+- **A2. Página estática HTML + JavaScript sin build.** Mínima ceremonia, pero el equipo prefiere React y una página vanilla crece mal si aparece un segundo flujo; descartada por decisión tecnológica del equipo.
 - **B. Token manual embebido.** Cero trabajo de auth pero inseguro y no demostrable como arquitectura; queda solo como fallback de desarrollo.
-- **C. BFF dentro de search-service.** El servicio inyectaría tokens server-side: elimina el flujo OIDC del navegador pero mezcla gestión de sesión en el servicio de búsqueda y esconde el modelo de seguridad real.
+- **C. BFF dentro de search-service.** El servicio inyectaría tokens server-side: elimina el flujo OIDC del navegador pero mezcla gestión de sesión en el servicio de búsqueda y esconde el modelo de seguridad real. (Nota: un BFF en la capa de Next.js para agregar el token server-side queda como variante admisible si el equipo lo prefiere al PKCE del navegador.)
 - **D. Sin UI.** Mantiene la decisión original pero deja al microservicio invisible y debilita la demostración del requisito de resiliencia.
 - **E. Traducir el contrato de búsqueda de Paperless en la ACL para que la SPA use Elasticsearch.** Reutilizaría la UI existente pero rompe el principio de SPA intocable, agrega un traductor de contratos complejo y convierte a la ACL en una capa de borde.
 
@@ -40,8 +41,10 @@ Esta decisión **revisa y acota** la de 2026-11-08: la prohibición de UI nueva 
 - El Microservicio de Búsqueda se vuelve demostrable: búsqueda full-text, semántica e híbrida, sugerencias y highlighting visibles en una pantalla.
 - El escenario de resiliencia (documentos ingeridos por el camino legado con el OCR caído) se puede mostrar en vivo.
 - Refuerza el rol de Kong como única puerta externa y el modelo OIDC completo del realm.
+- Un frontend React real deja una base extensible si el producto crece.
 
 ### Negativas / riesgos
 
-- Trabajo adicional de frontend y de configuración del cliente público search-ui en Keycloak, en una fase con el tiempo acotado.
-- La página debe mantenerse deliberadamente mínima para no competir con la SPA ni expandir el alcance.
+- Next.js añade toolchain de frontend (node_modules, build, imagen propia) sobre una fase con el tiempo acotado; trade-off aceptado por el equipo a cambio de mantenibilidad.
+- Nuevo contenedor en el despliegue unificado y configuración del cliente público search-ui en Keycloak.
+- La UI debe mantenerse deliberadamente mínima para no competir con la SPA ni expandir el alcance.
