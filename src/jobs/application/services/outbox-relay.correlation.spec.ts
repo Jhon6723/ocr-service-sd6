@@ -28,10 +28,14 @@ const pending: PendingOutboxMessage = {
 
 const completedMessage: OcrCompletedMessage = {
   job_id: 'job-1',
-  artifact_ref: 'results/job-1.pdf',
+  artifact_ref: 'inbox/job-1.pdf',
+  result_ref: 'results/job-1.pdf',
   options: {},
   external_reference: 'external-1',
   correlation_id: 'correlation-1',
+  text: 'recognized text',
+  page_count: 2,
+  language: 'spa',
 };
 
 const completedPending: PendingOutboxMessage = {

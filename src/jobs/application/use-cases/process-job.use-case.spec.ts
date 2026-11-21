@@ -133,10 +133,15 @@ describe('ProcessJobUseCase', () => {
         eventType: 'OcrCompleted',
         payload: {
           job_id: 'job-1',
-          artifact_ref: 'result-1',
+          artifact_ref: 'documents/sample.pdf',
+          result_ref: 'result-1',
           options: { language: 'spa' },
           external_reference: 'external-1',
           correlation_id: 'correlation-1',
+          text: 'recognized text',
+          page_count: 2,
+          language: 'spa',
+          created_at: job.createdAt.toISOString(),
         },
       },
     });
@@ -295,7 +300,10 @@ describe('ProcessJobUseCase', () => {
         eventType: 'OcrCompleted',
         payload: expect.objectContaining({
           job_id: 'job-1',
-          artifact_ref: 'existing-result',
+          artifact_ref: 'documents/sample.pdf',
+          result_ref: 'existing-result',
+          text: 'existing text',
+          page_count: 1,
         }),
       },
     });
