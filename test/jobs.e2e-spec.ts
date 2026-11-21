@@ -82,6 +82,39 @@ describe('OCR jobs endpoints (e2e)', () => {
     });
   });
 
+  it('accepts the optional opaque metadata block', async () => {
+    const createResponse = await authed(request(app.getHttpServer()).post('/v1/ocr/jobs'))
+      .send({
+        artifact_ref: 'documents/sample.pdf',
+        external_reference: null,
+        metadata: {
+          title: 'Factura FE-2026',
+          permissions: { owner_user_id: 7 },
+        },
+      });
+
+    expect(createResponse.status).toBe(202);
+    expect(createResponse.body).toEqual({
+      job_id: expect.any(String),
+      status: 'QUEUED',
+    });
+  });
+
+  it('rejects a non-object metadata block', async () => {
+    const response = await authed(request(app.getHttpServer()).post('/v1/ocr/jobs'))
+      .send({
+        artifact_ref: 'documents/sample.pdf',
+        external_reference: null,
+        metadata: 'not-an-object',
+      });
+
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({
+      statusCode: 400,
+      error_code: 'INVALID_REQUEST',
+    });
+  });
+
   it('rejects an invalid create request', async () => {
     const response = await authed(request(app.getHttpServer()).post('/v1/ocr/jobs'))
       .send({ artifact_ref: 'documents/sample.pdf' });

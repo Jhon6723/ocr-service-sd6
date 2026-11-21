@@ -51,6 +51,7 @@ describe('JobsController correlation propagation', () => {
       expect(create).toHaveBeenCalledWith({
         artifactRef: 'documents/sample.pdf',
         options: {},
+        metadata: null,
         externalReference: null,
         correlationId: 'header-1',
       });

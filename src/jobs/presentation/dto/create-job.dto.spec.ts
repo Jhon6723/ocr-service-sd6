@@ -13,10 +13,45 @@ describe('parseCreateJobBody', () => {
     ).toEqual({
       artifactRef: 'documents/sample.pdf',
       options: { language: 'spa' },
+      metadata: null,
       externalReference: 'external-1',
       correlationId: 'correlation-1',
     });
   });
+
+  it('passes the opaque metadata block through', () => {
+    const metadata = {
+      title: 'Factura FE-2026',
+      permissions: { owner_user_id: 7 },
+    };
+
+    expect(
+      parseCreateJobBody({
+        artifact_ref: 'documents/sample.pdf',
+        external_reference: null,
+        metadata,
+      }),
+    ).toEqual({
+      artifactRef: 'documents/sample.pdf',
+      options: {},
+      metadata,
+      externalReference: null,
+      correlationId: undefined,
+    });
+  });
+
+  it.each([[], 'text', 1, true])(
+    'rejects a non-object metadata %p',
+    (metadata) => {
+      expect(() =>
+        parseCreateJobBody({
+          artifact_ref: 'documents/sample.pdf',
+          external_reference: null,
+          metadata,
+        }),
+      ).toThrow(BadRequestException);
+    },
+  );
 
   it('accepts null external_reference and omitted optional fields', () => {
     expect(
@@ -27,6 +62,7 @@ describe('parseCreateJobBody', () => {
     ).toEqual({
       artifactRef: 'documents/sample.pdf',
       options: {},
+      metadata: null,
       externalReference: null,
       correlationId: undefined,
     });
