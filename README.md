@@ -59,6 +59,22 @@ Los valores por defecto son de desarrollo (credenciales de Keycloak, PostgreSQL,
 | Keycloak | `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_HOSTNAME` | IdP y realm `paperless-ocr`. |
 | Kong | `KONG_PROXY_PORT`, `KONG_ADMIN_PORT`, `KONG_LOG_LEVEL` | Gateway de borde (Fase 2): entrada única HTTP delante de Paperless-ngx y del Microservicio de Búsqueda. |
 | Relay del outbox | `OUTBOX_RELAY_POLL_INTERVAL_MS`, `OUTBOX_RELAY_BATCH_SIZE`, `OUTBOX_RELAY_MAX_ATTEMPTS`, `RABBITMQ_PUBLISH_TIMEOUT_MS` | Polling, tamaño de lote y reintentos de publicación. |
+| Búsqueda | SEARCH_OAUTH_*, SEARCH_UI_CLIENT_ID, SEARCH_DEMO_* | Credenciales de desarrollo del realm para el Microservicio de Búsqueda y la mini UI (Fase 2). |
+
+### Realm Keycloak y credenciales de desarrollo
+
+El realm paperless-ocr se define en `keycloak/realm-export.json` y se importa al crear el contenedor con el flag de importación; recrear el contenedor vuelve a importarlo desde cero, sin pasos manuales. Los clientes registrados son:
+
+| Cliente | Tipo | Flujo | Token emitido |
+| --- | --- | --- | --- |
+| acl-service | Confidencial | Client Credentials | audience ocr-api, scope ocr — la ACL llama a la API OCR. |
+| paperless-plugin | Confidencial | Client Credentials | audience acl-api, scope acl — el parser delgado llama a la ACL. |
+| search-service | Confidencial | Client Credentials | audience search-api, scope search. |
+| search-ui | Público | Authorization Code + PKCE (S256) | audience search-api, scope search — para la mini UI de búsqueda (ADR-0017). |
+
+Los client scopes acl, ocr y search son scopes dedicados por superficie; en search además viven los mappers que agregan los claims user_id y groups a partir de los atributos de usuario paperless_user_id y paperless_groups, que el filtro de permisos del Microservicio de Búsqueda aplica conforme a ADR-0015.
+
+Para desarrollo existe el usuario search-user con contraseña search-user-dev y atributos paperless_user_id igual a 1 y paperless_groups igual a [1], que permite probar el login OIDC de la mini UI y la búsqueda filtrada por permisos. El cliente search-ui tiene habilitado también el direct access grant únicamente como vía de prueba local sin navegador (ADR-0017); sus redirect URIs registradas cubren localhost:8000 (Kong), localhost:3000, localhost:3001 y localhost:8080. Las credenciales anteriores son de desarrollo y no representan secretos reales.
 
 ### Escalado del Worker
 
