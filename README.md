@@ -74,7 +74,7 @@ El realm paperless-ocr se define en `keycloak/realm-export.json` y se importa al
 
 Los client scopes acl, ocr y search son scopes dedicados por superficie; en search además viven los mappers que agregan los claims user_id y groups a partir de los atributos de usuario paperless_user_id y paperless_groups, que el filtro de permisos del Microservicio de Búsqueda aplica conforme a ADR-0015.
 
-Para desarrollo existe el usuario search-user con contraseña search-user-dev y atributos paperless_user_id igual a 1 y paperless_groups igual a [1], que permite probar el login OIDC de la mini UI y la búsqueda filtrada por permisos. El cliente search-ui tiene habilitado también el direct access grant únicamente como vía de prueba local sin navegador (ADR-0017); sus redirect URIs registradas cubren localhost:8000 (Kong), localhost:3000, localhost:3001 y localhost:8080. Las credenciales anteriores son de desarrollo y no representan secretos reales.
+Para desarrollo existe el usuario search-user con contraseña search-user-dev y atributos paperless_user_id igual a 2 y paperless_groups igual a [1], mapeados a la pk del usuario admin del legado (la pk 1 es el AnonymousUser interno de django-guardian), que permite probar el login OIDC de la mini UI y la búsqueda filtrada por permisos. El cliente search-ui tiene habilitado también el direct access grant únicamente como vía de prueba local sin navegador (ADR-0017); sus redirect URIs registradas cubren localhost:8000 (Kong), localhost:3000, localhost:3001 y localhost:8080. Las credenciales anteriores son de desarrollo y no representan secretos reales.
 
 ### Escalado del Worker
 
