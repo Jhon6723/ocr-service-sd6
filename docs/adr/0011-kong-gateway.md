@@ -1,7 +1,8 @@
 # ADR-0011: Kong Gateway en modo declarativo DB-less como gateway de borde de la Fase 2
 
-- Estado: Propuesto (pendiente de revisión del equipo; no implica aprobación del PO)
+- Estado: Aceptado
 - Fecha de registro: 2026-11-13
+- Fecha de aceptación: 2026-11-21
 - Decisores: Equipo del capstone
 - Alcance: gateway de borde de la Fase 2 delante de la SPA existente de Paperless-ngx y del Microservicio de Búsqueda
 
@@ -26,13 +27,13 @@ La configuración del spike define:
 - request-size-limiting sobre el servicio de Paperless con 10 MiB, alineado con OCR_MAX_FILE_BYTES de la PoC.
 - rate-limiting sobre el servicio de Búsqueda con policy local y 10 peticiones por minuto.
 - cors global para el preflight de la SPA.
-- Validación JWT RS256 en las rutas protegidas de Búsqueda.
+- Validación JWT RS256 en las rutas protegidas de Búsqueda, solo como evidencia del spike; el alcance aceptado no la conserva (ver el párrafo siguiente).
 
 El gateway no transforma payloads, no conoce jobs, documentos, estados ni permisos de dominio y no participa en la subida directa al servicio OCR. Las únicas decisiones que toma son de enrutamiento y de política de borde.
 
-Para la validación JWT se usa el plugin jwt de Kong OSS. Este plugin exige la clave pública en la configuración del consumer y no descarga JWKS automáticamente. En el spike la clave pública es una clave RSA de prueba embebida en `kong.yml`; con Keycloak, las claves públicas del realm se exportarían desde su endpoint JWKS y se incorporarían al consumer declarativo. La rotación sería manual: actualizar el archivo, recargar la configuración y reiniciar o redesplegar Kong. El plugin openid-connect, que sí descubre JWKS y permite validar issuer, audience y scopes en el borde, es de la edición Enterprise y no forma parte de esta decisión.
+Sobre la validación JWT que el spike verificó en el borde se decide, con fecha 2026-11-21, no incorporar validación de tokens al gateway. El plugin jwt de Kong OSS exige la clave pública embebida en la configuración del consumer y no descarga JWKS automáticamente, lo que obligaría a un procedimiento de rotación propio y añadiría un filtro redundante con un punto de fallo nuevo: cada servicio ya realiza la validación completa (firma, issuer, audience, expiración y scope) contra el JWKS del realm, con el mecanismo implementado en ACL y OCR según el [`modelo-autenticacion-ocr.md`](../modelo-autenticacion-ocr.md). El plugin openid-connect, que sí descubre JWKS, es de la edición Enterprise y queda descartado por licencia.
 
-La validación de audience y de alcance no se delega al plugin jwt de Kong OSS. Cada servicio sigue validando el alcance que le corresponde, tal como establece el modelo de autenticación del OCR. Esta decisión no sustituye la emisión real de tokens por Keycloak ni el mapeo de identidades pendiente.
+Kong actúa, por tanto, como router puro: enrutamiento por path entre la SPA/Paperless-ngx y el Microservicio de Búsqueda, health checks activos y pasivos, y las políticas de borde correlation-id, request-size-limiting, rate-limiting y cors. No hay plugin jwt ni consumidores Kong; todo token se valida dentro del servicio destino. Esta decisión no sustituye la emisión real de tokens por Keycloak ni el mapeo de identidades pendiente.
 
 ## Justificación
 
@@ -70,7 +71,7 @@ Compromisos:
 
 ## Riesgos
 
-- Rotación manual de claves JWT: una clave pública desactualizada produce 401 en todas las peticiones protegidas. Mitigación propuesta: documentar el procedimiento de exportación y rotación, monitorizar los 401 y evaluar el plugin Enterprise o un servicio de autenticación externo si la rotación se vuelve frecuente.
+- Rotación manual de claves JWT: riesgo eliminado por la delegación de la validación a los servicios, que consultan el JWKS del realm sin claves embebidas en el borde.
 - Rate limiting inexacto con varias réplicas de Kong: la policy local cuenta por nodo. Mitigación propuesta: evaluar la policy redis o un balanceador con hashing consistente antes de escalar; no se midió en este spike.
 - Punto único de fallo en el borde: si Kong cae, la SPA no llega ni al monolito ni a Búsqueda. Mitigación propuesta: réplicas y health checks en el despliegue; el spike solo probó un nodo.
 - Admin API expuesta sin autenticación en la PoC: en el compose escucha solo en loopback, pero en producción debe quedar en una red privada y con control de acceso.
@@ -107,11 +108,10 @@ No se verificaron con servicios reales: Keycloak, JWKS remoto, rotación de clav
 
 ## Aspectos pendientes / Fuera de alcance
 
-- Aceptación formal del ADR por el equipo y definición del estado final.
-- Integración con un Keycloak real: exportación de claves públicas, procedimiento de rotación, validación de issuer y audience y contrato de scopes.
-- Decidir si la limitación de JWKS justifica la edición Enterprise de Kong o un componente de autenticación externo.
-- Política de rate limiting para producción y comportamiento con varias réplicas.
-- TLS, autenticación de la Admin API, observabilidad y pruebas de carga.
+- Rate limiting multi-réplica: la policy local cuenta por nodo, así que el límite real con varios Kong es aproximado. Follow-up: evaluar la policy redis o un balanceador con hashing consistente antes de escalar.
+- TLS: el spike y la configuración operan sobre HTTP; la terminación TLS y la autenticación de la Admin API quedan pendientes junto con observabilidad y pruebas de carga.
+- Integración con un Keycloak real: contrato de scopes y mapeo de identidades del legado.
+- Reevaluar la edición Enterprise o un componente de autenticación externo solo si la validación en el borde pasa a ser un requisito bloqueante.
 - Fuente única del límite de tamaño de archivo entre gateway y OCR_MAX_FILE_BYTES.
 - Inventario explícito de rutas de la SPA y de la API de Paperless para eliminar el catch-all de la PoC.
 - Restricción de CORS al origen real de la SPA.
