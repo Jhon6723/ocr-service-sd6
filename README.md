@@ -55,9 +55,9 @@ Los valores por defecto son de desarrollo (credenciales de Keycloak, PostgreSQL,
 | OCR API | `OCR_API_PORT`, `OCR_JWT_ISSUER`, `OCR_JWT_AUDIENCE`, `OCR_JWT_JWKS_URL` | Puerto de la API y validación JWT/JWKS con scope `ocr`. |
 | ACL | `ACL_TIMEOUT_MS`, `ACL_POLL_INTERVAL_MS`, `ACL_JWT_*`, `OCR_OAUTH_*`, `OCR_MAX_FILE_BYTES` | Validación JWT de entrada, token de salida OAuth2 y timeout de polling al OCR. |
 | S3/MinIO | `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`, `S3_FORCE_PATH_STYLE` | Bucket compartido por ACL, API y Worker; `minio-init` lo crea. |
-| Paperless-ngx | `PAPERLESS_DB_PASSWORD`, `PAPERLESS_ADMIN_*`, `PAPERLESS_ACL_URL`, `PAPERLESS_ACL_SCORE`, `PAPERLESS_ACL_TIMEOUT`, `PAPERLESS_ACL_OAUTH_*` | Parser delgado y llamada OAuth2 a la ACL. |
+| Paperless-ngx | `PAPERLESS_DB_PASSWORD`, `PAPERLESS_ADMIN_*`, `PAPERLESS_URL`, `PAPERLESS_CSRF_TRUSTED_ORIGINS`, `PAPERLESS_ACL_URL`, `PAPERLESS_ACL_SCORE`, `PAPERLESS_ACL_TIMEOUT`, `PAPERLESS_ACL_OAUTH_*` | Parser delgado, llamada OAuth2 a la ACL y origen público del gateway (evita el 403 CSRF de Django al entrar por Kong). |
 | Keycloak | `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_HOSTNAME` | IdP y realm `paperless-ocr`. |
-| Kong | `KONG_PROXY_PORT`, `KONG_ADMIN_PORT`, `KONG_LOG_LEVEL` | Proxy de Fase 1 delante de Paperless. |
+| Kong | `KONG_PROXY_PORT`, `KONG_ADMIN_PORT`, `KONG_LOG_LEVEL` | Gateway de borde (Fase 2): entrada única HTTP delante de Paperless-ngx y del Microservicio de Búsqueda. |
 | Relay del outbox | `OUTBOX_RELAY_POLL_INTERVAL_MS`, `OUTBOX_RELAY_BATCH_SIZE`, `OUTBOX_RELAY_MAX_ATTEMPTS`, `RABBITMQ_PUBLISH_TIMEOUT_MS` | Polling, tamaño de lote y reintentos de publicación. |
 
 ### Escalado del Worker
@@ -74,6 +74,33 @@ Cada réplica declara `ocr.jobs.queue` con `prefetch=1` y emite logs JSON con `s
 ```bash
 npm run verify:scaling
 ```
+
+### Gateway Kong (Fase 2, ADR-0011)
+
+Kong Gateway OSS 3.9.4 corre en modo DB-less como punto único de entrada HTTP del sistema dentro de `capstone-network`. La configuración declarativa vive en `gateway/kong.yml` y el contenedor la monta de solo lectura:
+
+| Ruta por Kong (`:8000`) | Destino | Comentario |
+| --- | --- | --- |
+| `GET /v1/search` | `search-api:3000` | Consulta del Microservicio de Búsqueda (rate-limiting 10 req/min por IP). |
+| `GET /v1/suggest` | `search-api:3000` | Sugerencias/autocompletado. |
+| `GET /v1/health*` | `search-api:3000` | Liveness y readiness del servicio de Búsqueda. |
+| `/*` (cualquier otra) | `paperless-webserver:8000` | SPA y API de Paperless-ngx (catch-all de menor prioridad; límite de body 20 MiB, alineado con `OCR_MAX_FILE_BYTES`). |
+
+Políticas de borde declaradas: `correlation-id` (genera o propaga `X-Correlation-ID` y la devuelve en la respuesta — los servicios Nest la leen como `x-correlation-id` en sus logs JSON), `request-size-limiting` sobre el servicio de Paperless, `rate-limiting` local sobre el servicio de Búsqueda y `cors` global. No hay validación JWT ni consumidores en el borde: cada servicio destino valida el token contra el JWKS del realm (decisión 2026-11-19, ADR-0011).
+
+Ambos upstreams tienen health checks activos y pasivos: Paperless se sondea con `GET /` y Búsqueda con `GET /v1/health/ready`, así que un upstream caído responde 503 desde Kong en lugar de enrutar a un servicio inservible.
+
+El Microservicio de Búsqueda vive en el repositorio `search-service` y su `search-api` debe unirse a `capstone-network` (red externa compartida) para que Kong lo resuelva por DNS. Paperless-ngx ya está en la red por el propio compose.
+
+Arranque y verificación:
+
+```bash
+docker compose up -d --wait kong          # kong espera a paperless-webserver
+curl -i http://localhost:8000/            # SPA de Paperless via Kong
+curl -i http://localhost:8000/v1/health   # health del servicio de Busqueda
+```
+
+Los cambios en `gateway/kong.yml` se aplican reiniciando el contenedor (DB-less no recarga en caliente): `docker compose restart kong`. La Admin API solo escucha en `127.0.0.1:8003` del host. En la respuesta se observa `X-Correlation-ID` (propagada si el cliente la envía) y los headers `X-RateLimit-*` en las rutas de búsqueda.
 
 ## Scripts
 

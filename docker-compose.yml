@@ -279,6 +279,12 @@ services:
       PAPERLESS_TIME_ZONE: ${PAPERLESS_TIME_ZONE:-America/Bogota}
       PAPERLESS_ADMIN_USER: ${PAPERLESS_ADMIN_USER:-admin}
       PAPERLESS_ADMIN_PASSWORD: ${PAPERLESS_ADMIN_PASSWORD:-admin}
+      # Kong es el punto de entrada: la URL publica es el puerto del proxy,
+      # no el 8001 directo. Sin esto, Django rechaza la SPA con
+      # "CSRF verification failed" porque el Origin localhost:8000 no es
+      # un origen de confianza.
+      PAPERLESS_URL: ${PAPERLESS_URL:-http://localhost:8000}
+      PAPERLESS_CSRF_TRUSTED_ORIGINS: ${PAPERLESS_CSRF_TRUSTED_ORIGINS:-http://localhost:8000}
       PAPERLESS_REMOTE_OCR_MODE: always
       PAPERLESS_CONSUMER_POLLING: "5"
       PAPERLESS_ACL_URL: http://acl:3000
@@ -319,11 +325,12 @@ services:
       KONG_PROXY_ERROR_LOG: /dev/stderr
       KONG_ADMIN_ERROR_LOG: /dev/stderr
       KONG_LOG_LEVEL: ${KONG_LOG_LEVEL:-notice}
+      KONG_ANONYMOUS_REPORTS: "off"
     ports:
       - "${KONG_PROXY_PORT:-8000}:8000"
       - "127.0.0.1:${KONG_ADMIN_PORT:-8003}:8001"
     volumes:
-      - ./docker/kong.yml:/etc/kong/declarative/kong.yml:ro
+      - ./gateway/kong.yml:/etc/kong/declarative/kong.yml:ro
     depends_on:
       paperless-webserver:
         condition: service_healthy
