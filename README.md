@@ -414,4 +414,8 @@ npm run verify:scaling
 
 ## Transición y migración OCR
 
-La estrategia principal de #53 es Expand–Migrate–Contract con backfill selectivo, sin escritura dual por defecto. El ownership, las puertas de corte, la idem
+La estrategia principal de #53 es Expand–Migrate–Contract con backfill selectivo, sin escritura dual por defecto. El ownership, las puertas de corte, la idempotencia y los runbooks están en [ADR-0013](docs/adr/0013-emc-migracion-ocr.md).
+
+El ADR registra el diseño de la transición, no una migración ejecutada: el backfill y el rollback operacional de #53 siguen condicionados a las evidencias del lado de Paperless-ngx en #52. En el servicio, los caminos productivos ya están integrados y se seleccionan por entorno — PostgreSQL (`DATABASE_URL`), RabbitMQ (`RABBITMQ_URL`), object storage S3-compatible (`S3_ENDPOINT`, [ADR-0009](docs/adr/0009-object-storage-s3.md)) y Scribe.js (`OCR_ENGINE=scribe`) — con evidencia en la suite de Compose (camino feliz con texto y PDF buscable, publicación de `OcrCompleted`, seguridad con Keycloak, rollback, DLQ, documento cifrado, apertura del circuit breaker y dos réplicas del Worker). Los adaptadores in-memory quedan únicamente como respaldo para pruebas y para desarrollo sin infraestructura; no deben presentarse como persistencia, broker, storage ni motor OCR productivos en las evidencias de #52/#53.
+
+En el workspace del curso, el documento y las evidencias del Laboratorio E.7 se mantienen en `../laboratories/lab_7/`, fuera de este repositorio desplegable. La ADR conserva aquí la decisión de arquitectura; el cierre de #52/#53 requiere los ensayos y las reflexiones correspondientes.
