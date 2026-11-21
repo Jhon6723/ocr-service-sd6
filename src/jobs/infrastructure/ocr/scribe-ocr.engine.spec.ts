@@ -134,4 +134,48 @@ describe('ScribeOcrEngine', () => {
 
     expect(await listOcrTmpDirs()).toEqual(before);
   });
+
+  describe('input extension from content sniffing', () => {
+    const engine = () =>
+      new ScribeOcrEngine({ runnerPath: path.join(FIXTURE_DIR, 'runner-ext.mjs') });
+
+    const pngDocument = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00,
+    ]);
+    const jpegDocument = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+    const unknownDocument = new Uint8Array([0x00, 0x01, 0x02, 0x03]);
+
+    it('writes a PNG input with the .png extension', async () => {
+      const result = await engine().recognize({ document: pngDocument });
+
+      expect(result.text).toBe('.png');
+    });
+
+    it('writes a JPEG input with the .jpg extension', async () => {
+      const result = await engine().recognize({ document: jpegDocument });
+
+      expect(result.text).toBe('.jpg');
+    });
+
+    it('writes a PDF input with the .pdf extension', async () => {
+      const result = await engine().recognize({ document });
+
+      expect(result.text).toBe('.pdf');
+    });
+
+    it('prefers an explicit mimeType over the sniffed content', async () => {
+      const result = await engine().recognize({
+        document: pngDocument,
+        mimeType: 'application/pdf',
+      });
+
+      expect(result.text).toBe('.pdf');
+    });
+
+    it('keeps the .pdf fallback for unknown content without mimeType', async () => {
+      const result = await engine().recognize({ document: unknownDocument });
+
+      expect(result.text).toBe('.pdf');
+    });
+  });
 });

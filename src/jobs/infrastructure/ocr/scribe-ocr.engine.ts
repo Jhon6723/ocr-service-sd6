@@ -39,6 +39,44 @@ function resolveExtension(mimeType?: string): string {
   return '.pdf';
 }
 
+function detectMimeType(document: Uint8Array): string | undefined {
+  if (
+    document.length >= 5 &&
+    document[0] === 0x25 &&
+    document[1] === 0x50 &&
+    document[2] === 0x44 &&
+    document[3] === 0x46 &&
+    document[4] === 0x2d
+  ) {
+    return 'application/pdf';
+  }
+
+  if (
+    document.length >= 8 &&
+    document[0] === 0x89 &&
+    document[1] === 0x50 &&
+    document[2] === 0x4e &&
+    document[3] === 0x47 &&
+    document[4] === 0x0d &&
+    document[5] === 0x0a &&
+    document[6] === 0x1a &&
+    document[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+
+  if (
+    document.length >= 3 &&
+    document[0] === 0xff &&
+    document[1] === 0xd8 &&
+    document[2] === 0xff
+  ) {
+    return 'image/jpeg';
+  }
+
+  return undefined;
+}
+
 function defaultRunnerPath(): string {
   const adjacent = path.join(__dirname, 'scribe-runner.mjs');
   if (existsSync(adjacent)) {
@@ -99,7 +137,8 @@ export class ScribeOcrEngine implements OcrEngine {
       );
     }
 
-    const ext = resolveExtension(input.mimeType);
+    const mimeType = input.mimeType ?? detectMimeType(input.document);
+    const ext = resolveExtension(mimeType);
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ocr-job-'));
     const inputPath = path.join(tmpDir, `input${ext}`);
     const metaOutPath = path.join(tmpDir, 'result.json');
