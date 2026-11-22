@@ -4,10 +4,10 @@ Scaffold del servicio OCR con arquitectura de cuatro capas, entradas separadas p
 
 ## Requisitos
 
-- Node.js 20 para compilar y probar `ocr-service`.
-- Node.js 22 para construir la ACL en el host (`../acl-service` declara `>=22 <23`); las imágenes Docker ya usan Node 22.
-- npm
-- Repositorios hermanos `../acl-service` y `../paperless-legacy` para el arranque con build local.
+- Node.js 20 para compilar y probar este repositorio en el host.
+- Node.js 22 únicamente si se construye la ACL en el host (`../acl-service` declara Node 22); las imágenes Docker ya incluyen su runtime.
+- npm y Docker Compose v2.
+- Repositorios hermanos `../acl-service`, `../paperless-legacy`, `../search-front-end` y `../search-service` solo cuando se levanta compilando en local; en el modo de imágenes publicadas desde GitLab Container Registry basta con `ocr-service/` (y `../search-service` si se levanta el stack de búsqueda por separado).
 
 ## Instalación
 
@@ -17,39 +17,98 @@ npm install
 
 ## Stack completo con Docker Compose
 
-El `docker-compose.yml` raíz construye la ACL y Paperless-ngx desde los repositorios hermanos y levanta PostgreSQL, RabbitMQ, Keycloak, el almacenamiento S3-compatible, la ACL, Paperless-ngx, Kong, la API OCR, el relay y el Worker. Las variables de entorno de desarrollo están documentadas en [`.env.example`](.env.example); cópielo a `.env` antes de cambiar valores:
+El archivo `docker-compose.yml` raíz orquesta PostgreSQL, RabbitMQ, Keycloak, el almacenamiento S3-compatible, la ACL, Paperless-ngx, Kong, la API OCR, el relay del outbox, el Worker y —de forma opcional bajo el perfil search-ui— la mini UI de búsqueda (ADR-0017). Las variables de desarrollo están documentadas en [`.env.example`](.env.example); cópielo a `.env` antes de ajustar valores:
 
 ```bash
 cp .env.example .env
 ```
 
-Arranque completo con un solo comando (construye las imágenes locales y espera los healthchecks):
+### Modo A: desde imágenes publicadas en GitLab Container Registry (pull sin build local)
+
+Los cinco repositorios del grupo publican sus imágenes verificadas en el Container Registry privado de GitLab mediante el job publish_image (que genera el artefacto `publication.env` con el tag por commit, el alias develop o latest y el digest inmutable). La ruta del registro va siempre en minúsculas.
+
+1. Autenticar Docker contra el registro privado de GitLab con un Personal Access Token o Deploy Token que tenga el alcance read_registry:
 
 ```bash
-docker compose up -d --build --wait
+docker login registry.gitlab.com -u <usuario_gitlab>
 ```
 
-`docker-compose.local-build.yml` se conserva para fijar explícitamente las mismas imágenes locales; ya no es obligatorio:
+2. Configurar en `.env` las imágenes publicadas de ACL, Paperless y la mini UI (puede usarse el alias develop o fijarse el digest sha256 reportado en `publication.env`):
+
+```dotenv
+ACL_IMAGE=registry.gitlab.com/jala-university1/cohort-3/es.cssd-365.ga.t2.26.m2/se/group-01/acl-service:develop
+PAPERLESS_IMAGE=registry.gitlab.com/jala-university1/cohort-3/es.cssd-365.ga.t2.26.m2/se/group-01/paperless-legacy:develop
+SEARCH_UI_IMAGE=registry.gitlab.com/jala-university1/cohort-3/es.cssd-365.ga.t2.26.m2/se/group-01/search-front-end:develop
+```
+
+3. Descargar las imágenes del registro y levantar el stack con la bandera sin compilación para no depender de los directorios hermanos:
+
+```bash
+# Descarga ACL, Paperless y la mini UI desde GitLab Container Registry
+docker compose --profile search-ui pull acl paperless-webserver search-ui
+
+# Opcion 1 (100% pull): bajar tambien la imagen publicada de ocr-service y etiquetarla para el compose
+docker pull registry.gitlab.com/jala-university1/cohort-3/es.cssd-365.ga.t2.26.m2/se/group-01/ocr-service:develop
+docker tag registry.gitlab.com/jala-university1/cohort-3/es.cssd-365.ga.t2.26.m2/se/group-01/ocr-service:develop ocr-service:local
+
+# Opcion 2 (hibrida): si prefiere compilar solo este repositorio local en lugar del pull anterior
+# docker compose build ocr-api
+
+# Levanta todos los contenedores sin compilar ../acl-service, ../paperless-legacy ni ../search-front-end
+docker compose --profile search-ui up -d --no-build --wait
+```
+
+### Modo B: compilación local desde repositorios hermanos
+
+Manteniendo en `.env` los tags locales por defecto (capstone/acl-service:local, capstone/paperless-ngx-acl:local y capstone/search-ui:local), Docker Compose construye cada imagen desde `../acl-service`, `../paperless-legacy` y `../search-front-end`:
+
+```bash
+# Stack base + Kong (sin la mini UI)
+docker compose up -d --build --wait
+
+# Stack completo incluyendo la mini UI de busqueda en /search-ui
+docker compose --profile search-ui up -d --build --wait
+```
+
+El archivo `docker-compose.local-build.yml` se conserva para fijar explícitamente las mismas imágenes locales; ya no es obligatorio:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.local-build.yml up -d --build --wait
 ```
 
-Para detener el stack:
+### Integración con el Microservicio de Búsqueda (Fase 2)
+
+Una vez creada la red compartida capstone-network por el compose de `ocr-service/`, levante Elasticsearch, la API de búsqueda y el indexador desde `../search-service` usando el override `docker-compose.capstone.yml` (que conecta ambos procesos a capstone-network y apunta el indexador al RabbitMQ de OCR):
 
 ```bash
-docker compose down
+cd ../search-service
+
+# Compilando desde el checkout local de search-service:
+docker compose -f docker-compose.yml -f docker-compose.capstone.yml up -d --build elasticsearch search-api search-indexer
+
+# O usando la imagen publicada en GitLab Container Registry sin compilar local:
+docker pull registry.gitlab.com/jala-university1/cohort-3/es.cssd-365.ga.t2.26.m2/se/group-01/search-service:develop
+docker tag registry.gitlab.com/jala-university1/cohort-3/es.cssd-365.ga.t2.26.m2/se/group-01/search-service:develop search-service-search-api
+docker tag registry.gitlab.com/jala-university1/cohort-3/es.cssd-365.ga.t2.26.m2/se/group-01/search-service:develop search-service-search-indexer
+docker compose -f docker-compose.yml -f docker-compose.capstone.yml up -d --no-build elasticsearch search-api search-indexer
 ```
 
-Los valores por defecto son de desarrollo (credenciales de Keycloak, PostgreSQL, RabbitMQ y MinIO/S3). No use secretos reales en `.env` ni en el repositorio. El bucket S3-compatible se crea con el job `minio-init`; la API, el Worker y la ACL esperan a que termine.
+Para detener el stack de OCR:
+
+```bash
+docker compose --profile search-ui down
+```
+
+Los valores por defecto son de desarrollo (credenciales de Keycloak, PostgreSQL, RabbitMQ y MinIO/S3). No use secretos reales en `.env` ni en el repositorio. El bucket S3-compatible se crea con el job minio-init; la API, el Worker y la ACL esperan a que termine.
 
 ### Variables de entorno
 
-`.env.example` es la lista completa; este resumen agrupa las variables que cambian el comportamiento del stack:
+El archivo `.env.example` contiene la lista completa; este resumen agrupa las variables que cambian el comportamiento del stack:
 
 | Grupo | Variables principales | Uso |
 | --- | --- | --- |
-| Imágenes | `ACL_IMAGE`, `PAPERLESS_IMAGE` | Nombres de las imágenes construidas desde los repositorios hermanos. |
+| Imágenes y UI | ACL_IMAGE, PAPERLESS_IMAGE, SEARCH_UI_IMAGE, SEARCH_UI_BUILD_CONTEXT | Tags o digests del Container Registry para hacer pull, o tags locales para compilar desde los repositorios hermanos. |
+| Mini UI de búsqueda | SEARCH_UI_KEYCLOAK_URL, SEARCH_UI_ALLOW_MANUAL_TOKEN | URL pública de Keycloak leída en runtime por Next.js y habilitación opcional del modo de token manual (perfil search-ui, ADR-0017). |
 | OCR PostgreSQL | `OCR_DB_NAME`, `OCR_DB_USER`, `OCR_DB_PASSWORD`, `OCR_DB_PORT` | Base `ocr` y puerto publicado `55432`; el compose construye `DATABASE_URL`. |
 | RabbitMQ | `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS`, `RABBITMQ_PORT`, `RABBITMQ_MANAGEMENT_PORT` | Broker, consola de gestión y credenciales de desarrollo. |
 | OCR API | `OCR_API_PORT`, `OCR_JWT_ISSUER`, `OCR_JWT_AUDIENCE`, `OCR_JWT_JWKS_URL` | Puerto de la API y validación JWT/JWKS con scope `ocr`. |
@@ -95,12 +154,13 @@ npm run verify:scaling
 
 Kong Gateway OSS 3.9.4 corre en modo DB-less como punto único de entrada HTTP del sistema dentro de `capstone-network`. La configuración declarativa vive en `gateway/kong.yml` y el contenedor la monta de solo lectura:
 
-| Ruta por Kong (`:8000`) | Destino | Comentario |
+| Ruta por Kong (:8000) | Destino | Comentario |
 | --- | --- | --- |
-| `GET /v1/search` | `search-api:3000` | Consulta del Microservicio de Búsqueda (rate-limiting 10 req/min por IP). |
-| `GET /v1/suggest` | `search-api:3000` | Sugerencias/autocompletado. |
-| `GET /v1/health*` | `search-api:3000` | Liveness y readiness del servicio de Búsqueda. |
-| `/*` (cualquier otra) | `paperless-webserver:8000` | SPA y API de Paperless-ngx (catch-all de menor prioridad; límite de body 20 MiB, alineado con `OCR_MAX_FILE_BYTES`). |
+| GET /v1/search | search-api:3000 | Consulta del Microservicio de Búsqueda (rate-limiting 10 req/min por IP). |
+| GET /v1/suggest | search-api:3000 | Sugerencias/autocompletado. |
+| GET /v1/health* | search-api:3000 | Liveness y readiness del servicio de Búsqueda. |
+| GET /search-ui y /search-ui/* | search-ui:3000 | Mini UI de búsqueda de solo lectura en Next.js con basePath /search-ui y strip_path desactivado (ADR-0017, perfil search-ui). |
+| /* (cualquier otra) | paperless-webserver:8000 | SPA y API de Paperless-ngx (catch-all de menor prioridad; límite de body 20 MiB, alineado con OCR_MAX_FILE_BYTES). |
 
 Políticas de borde declaradas: `correlation-id` (genera o propaga `X-Correlation-ID` y la devuelve en la respuesta — los servicios Nest la leen como `x-correlation-id` en sus logs JSON), `request-size-limiting` sobre el servicio de Paperless, `rate-limiting` local sobre el servicio de Búsqueda y `cors` global. No hay validación JWT ni consumidores en el borde: cada servicio destino valida el token contra el JWKS del realm (decisión 2026-11-19, ADR-0011).
 
@@ -111,9 +171,10 @@ El Microservicio de Búsqueda vive en el repositorio `search-service` y su `sear
 Arranque y verificación:
 
 ```bash
-docker compose up -d --wait kong          # kong espera a paperless-webserver
-curl -i http://localhost:8000/            # SPA de Paperless via Kong
-curl -i http://localhost:8000/v1/health   # health del servicio de Busqueda
+docker compose up -d --wait kong            # kong espera a paperless-webserver
+curl -i http://localhost:8000/              # SPA de Paperless via Kong
+curl -i http://localhost:8000/v1/health     # health del servicio de Busqueda
+curl -i http://localhost:8000/search-ui     # mini UI de busqueda (con --profile search-ui)
 ```
 
 Los cambios en `gateway/kong.yml` se aplican reiniciando el contenedor (DB-less no recarga en caliente): `docker compose restart kong`. La Admin API solo escucha en `127.0.0.1:8003` del host. En la respuesta se observa `X-Correlation-ID` (propagada si el cliente la envía) y los headers `X-RateLimit-*` en las rutas de búsqueda.
