@@ -140,6 +140,21 @@ services:
           - OPTIONS
         strip_path: false
 
+  - name: search-ui
+    url: http://search-ui:3000
+    connect_timeout: 2000
+    read_timeout: 10000
+    write_timeout: 10000
+    routes:
+      - name: search-ui-app
+        paths:
+          - /search-ui
+        methods:
+          - GET
+          - HEAD
+          - OPTIONS
+        strip_path: false
+
   - name: paperless
     url: http://paperless-upstream:8000
     connect_timeout: 5000

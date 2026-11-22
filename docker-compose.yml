@@ -343,6 +343,23 @@ services:
     networks:
       - capstone
 
+  # ADR-0017 (revision 2026-11-22): la mini UI de busqueda vive en el
+  # repositorio independiente search-front-end. El perfil la hace opt-in;
+  # por defecto compila desde el checkout hermano y con SEARCH_UI_IMAGE
+  # baja la imagen publicada por el pipeline del frontend.
+  search-ui:
+    profiles:
+      - search-ui
+    image: ${SEARCH_UI_IMAGE:-capstone/search-ui:local}
+    build:
+      context: ${SEARCH_UI_BUILD_CONTEXT:-../search-front-end}
+      dockerfile: Dockerfile
+    environment:
+      SEARCH_UI_KEYCLOAK_URL: ${SEARCH_UI_KEYCLOAK_URL:-http://localhost:8081}
+      SEARCH_UI_ALLOW_MANUAL_TOKEN: ${SEARCH_UI_ALLOW_MANUAL_TOKEN:-false}
+    networks:
+      - capstone
+
   # ADR-0009: MinIO dejo de distribuir imagenes publicas (CE source-only);
   # coollabsio publica la compilacion comunitaria del ultimo release CE.
   minio:
