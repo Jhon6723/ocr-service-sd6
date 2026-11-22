@@ -358,6 +358,10 @@ Inicializa el contexto de NestJS de administración y ejecuta el comando indicad
 | `stale-jobs [--max-age-minutes N]` | Lista en JSON los jobs en `QUEUED` sin cambios desde hace más de N minutos (por defecto 15). Sirve para detectar jobs cuyo mensaje se perdió o fue a la DLQ. Requiere `DATABASE_URL`. |
 | `list-dlq [--limit N]` | Inspecciona los mensajes de `ocr.jobs.dlq` sin eliminarlos (límite por defecto 10). Requiere `RABBITMQ_URL`. |
 | `redrive-dlq [--limit N]` | Reencola mensajes de la DLQ a través de `ocr.jobs.retry.queue` para que el Worker los reprocese (límite por defecto 100). Requiere `RABBITMQ_URL`. |
+| `reemit-search-events [--date-from ISO] [--date-to ISO] [--limit N] [--dry-run]` | Backfill hacia search-service: re-emite los eventos `OcrCompleted` de los jobs `SUCCEEDED` de la ventana al espejo HTTP `POST /v1/events/ocr-completed`. El `event_id` es el `id` del outbox (re-emisión idempotente: search responde `DUPLICATE` sin reindexar). Requiere `DATABASE_URL` y las variables `SEARCH_*` de abajo. |
+| `reconcile-search [--date-from ISO] [--date-to ISO] [--limit N] [--dry-run]` | Reconciliación por ventana temporal: compara los `external_reference` `SUCCEEDED` contra los IDs indexados de search-service (`GET /v1/admin/indexed-documents`) y re-emite solo los faltantes. `--dry-run` solo reporta. Mismos requisitos que `reemit-search-events`. |
+
+Los comandos de backfill/reconciliación reconstruyen el cuerpo enriquecido ADR-0015 desde `ocr_job` (`result_text`, `result_ref`, `result_page_count`), fuente de verdad del resultado OCR; `metadata` y `created_at` documental se propagan desde el payload registrado en la outbox. Jobs `SUCCEEDED` sin `external_reference` o sin `result_ref` se reportan en `skipped` y no se reemiten. Requieren un cliente de servicio en el realm con scope `search:admin` (Keycloak): `SEARCH_SERVICE_URL` (por ejemplo `http://localhost:3000` o la ruta Kong `/search-api`), `SEARCH_TOKEN_URL` (endpoint token del realm), `SEARCH_CLIENT_ID` y `SEARCH_CLIENT_SECRET`.
 
 ## Estado actual
 
