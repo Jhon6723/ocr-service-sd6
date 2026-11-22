@@ -8,6 +8,7 @@ export interface CreateOcrJobInput {
   id: string;
   artifactRef?: string | null;
   options?: Readonly<Record<string, unknown>>;
+  metadata?: Readonly<Record<string, unknown>> | null;
   externalReference: string | null;
   correlationId: string;
   maxAttempts?: number;
@@ -24,6 +25,7 @@ export interface RestoreOcrJobInput {
   errorCode: OcrErrorCode | null;
   errorMessage?: string | null;
   options: Readonly<Record<string, unknown>>;
+  metadata?: Readonly<Record<string, unknown>> | null;
   externalReference: string | null;
   correlationId: string;
   maxAttempts?: number;
@@ -44,6 +46,7 @@ export class OcrJob {
   private _errorCode: OcrErrorCode | null;
   private _errorMessage: string | null;
   private readonly _options: Readonly<Record<string, unknown>>;
+  private readonly _metadata: Readonly<Record<string, unknown>> | null;
   private readonly _externalReference: string | null;
   private readonly _correlationId: string;
   private readonly _maxAttempts: number;
@@ -90,6 +93,7 @@ export class OcrJob {
     this._errorCode = null;
     this._errorMessage = null;
     this._options = input.options ?? {};
+    this._metadata = input.metadata ?? null;
     this._externalReference = externalReference;
     this._correlationId = correlationId;
     this._maxAttempts = maxAttempts;
@@ -115,6 +119,7 @@ export class OcrJob {
       id: input.id,
       artifactRef: input.artifactRef,
       options: input.options,
+      metadata: input.metadata,
       externalReference: input.externalReference,
       correlationId: input.correlationId,
       maxAttempts: input.maxAttempts,
@@ -170,6 +175,10 @@ export class OcrJob {
 
   get options(): Readonly<Record<string, unknown>> {
     return this._options;
+  }
+
+  get metadata(): Readonly<Record<string, unknown>> | null {
+    return this._metadata;
   }
 
   get externalReference(): string | null {

@@ -20,16 +20,30 @@ export function toJobQueuedMessage(job: OcrJob): JobQueuedMessage {
   };
 }
 
+function languageForMessage(job: OcrJob): string {
+  const language = job.options['language'];
+
+  return typeof language === 'string' && language.trim().length > 0
+    ? language
+    : 'und';
+}
+
 export function toOcrCompletedMessage(job: OcrJob): OcrCompletedMessage {
-  if (job.resultRef === null) {
+  if (job.resultRef === null || job.result === null) {
     throw new Error('OcrJob result is required to publish OcrCompleted');
   }
 
   return {
     job_id: job.id,
-    artifact_ref: job.resultRef,
+    artifact_ref: job.artifactRef ?? '',
+    result_ref: job.resultRef,
     options: job.options,
     external_reference: externalReferenceForMessage(job),
     correlation_id: job.correlationId,
+    text: job.result.text,
+    page_count: job.result.pageCount,
+    language: languageForMessage(job),
+    created_at: job.createdAt.toISOString(),
+    ...(job.metadata !== null ? { metadata: job.metadata } : {}),
   };
 }

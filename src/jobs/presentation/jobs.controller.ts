@@ -64,6 +64,7 @@ export class JobsController {
     const result = await this.createJobUseCase.execute({
       artifactRef: dto.artifactRef,
       options: dto.options,
+      metadata: dto.metadata,
       externalReference: dto.externalReference,
       correlationId,
     });

@@ -45,7 +45,7 @@ El plugin extiende el cuerpo de `POST /acl/v1/parse` con un bloque `metadata` ad
 }
 ```
 
-El plugin ejecuta dentro del worker de Celery con acceso al ORM de Django, por lo que puede leer el propietario y los permisos de vista del registro Document al momento del parse. Los campos no disponibles en ese instante se omiten (el bloque es best-effort, nunca requisito para procesar el OCR).
+La fuente del bloque no es el registro Document del ORM: Paperless-ngx lo crea *después* de ejecutar `parse()` (la tarea `consume_file` materializa el Document solo cuando el contenido ya está procesado). Lo que sí existe en ese instante son los `DocumentMetadataOverrides` que la subida encola como kwargs de la tarea Celery (`consume_file` es una tarea enlazada, `bind=True`), así que el plugin los lee desde el contexto de la tarea en ejecución: `title`, `correspondent_id`, `document_type_id`, `tag_ids`, `owner_id` y, cuando la subida los trae, `view_users` y `view_groups`. Los identificadores de corresponsal, tipo documental y etiquetas se resuelven a sus nombres consultando el ORM (esos registros existen antes del consumo), con omisión del campo cuando la consulta no puede completarse. Los campos no disponibles en ese instante se omiten (el bloque es best-effort, nunca requisito para procesar el OCR); los metadatos asignados después del parse llegan por el enriquecimiento posterior documentado en las consecuencias.
 
 ### 2. Contrato ACL -> API OCR
 

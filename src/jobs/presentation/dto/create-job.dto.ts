@@ -3,6 +3,7 @@ import { BadRequestException } from '@nestjs/common';
 export interface CreateJobDto {
   artifactRef: string;
   options: Readonly<Record<string, unknown>>;
+  metadata: Readonly<Record<string, unknown>> | null;
   externalReference: string | null;
   correlationId?: string;
 }
@@ -69,9 +70,21 @@ export function parseCreateJobBody(body: unknown): CreateJobDto {
     invalid('options must be a JSON object');
   }
 
+  const rawMetadata = body.metadata;
+  let metadata: Readonly<Record<string, unknown>> | null = null;
+
+  if (rawMetadata === undefined || rawMetadata === null) {
+    metadata = null;
+  } else if (isRecord(rawMetadata)) {
+    metadata = rawMetadata;
+  } else {
+    invalid('metadata must be a JSON object when provided');
+  }
+
   return {
     artifactRef: artifactRef.trim(),
     options,
+    metadata,
     externalReference,
     correlationId,
   };

@@ -35,6 +35,9 @@ export class OcrJobEntity {
   @Column({ type: 'jsonb' })
   options!: Record<string, unknown>;
 
+  @Column({ type: 'jsonb', nullable: true })
+  metadata!: Record<string, unknown> | null;
+
   @Column({ name: 'external_reference', type: 'text', nullable: true })
   externalReference!: string | null;
 

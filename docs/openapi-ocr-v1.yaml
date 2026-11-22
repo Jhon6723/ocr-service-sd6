@@ -133,6 +133,14 @@ components:
           description: |
             Referencia externa del solicitante. El campo debe estar presente y
             puede ser una cadena o null.
+        metadata:
+          type: object
+          additionalProperties: true
+          description: |
+            Bloque opaco de metadatos documentales y permisos de lectura
+            (ADR-0015). Se persiste tal cual y viaja hasta OcrCompleted sin
+            reinterpretarse. Opcional; los trabajos sin metadatos procesan
+            igual.
         correlation_id:
           type: string
           minLength: 1

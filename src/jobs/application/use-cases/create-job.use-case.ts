@@ -7,6 +7,7 @@ import { toJobQueuedMessage } from '../mappers/job-message.mapper';
 export interface CreateJobCommand {
   artifactRef: string;
   options?: Readonly<Record<string, unknown>>;
+  metadata?: Readonly<Record<string, unknown>> | null;
   externalReference: string | null;
   correlationId?: string;
   maxAttempts?: number;
@@ -47,10 +48,20 @@ export class CreateJobUseCase {
       throw new Error('CreateJobCommand options must be an object');
     }
 
+    const metadata = command.metadata ?? null;
+
+    if (
+      metadata !== null &&
+      (typeof metadata !== 'object' || Array.isArray(metadata))
+    ) {
+      throw new Error('CreateJobCommand metadata must be an object or null');
+    }
+
     const job = OcrJob.create({
       id: jobId,
       artifactRef,
       options,
+      metadata,
       externalReference,
       correlationId,
       maxAttempts: command.maxAttempts,
