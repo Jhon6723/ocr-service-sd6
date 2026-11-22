@@ -1,9 +1,9 @@
 # ADR-0017: Mini UI de búsqueda de solo lectura para el Microservicio de Búsqueda
 
-- Estado: Aceptado
+- Estado: Aceptado (revisado 2026-11-22: repositorio frontend independiente)
 - Fecha de registro: 2026-11-20
 - Decisores: Equipo del capstone
-- Alcance: search-service y la superficie expuesta vía Kong Gateway.
+- Alcance: search-front-end, search-service y la superficie expuesta vía Kong Gateway.
 - Relacionados: decisión del 2026-11-08 en decisions.md (sin UI nueva); ADR-0010 Elasticsearch; ADR-0011 Kong Gateway; openapi-search-v1.yaml.
 
 ## Contexto
@@ -19,11 +19,15 @@ Se construye una **mini UI de búsqueda de solo lectura**: una aplicación **Nex
 Alcance acotado:
 
 - Solo lectura: caja de búsqueda con autocompletado, lista de resultados con fragmentos resaltados, selector de modo (fulltext/semantic/hybrid) y enlace al documento. Sin subida de documentos, sin gestión: la SPA de Paperless-ngx sigue siendo la interfaz del sistema documental.
-- La aplicación vive en el repositorio search-service bajo un subdirectorio propio (p. ej. web/), como paquete Next.js con su toolchain; no se crea un repositorio frontend independiente. Se despliega como un contenedor adicional en la capstone-network (build standalone de Next.js).
+- La aplicación vive en un repositorio independiente, search-front-end (grupo-01), como paquete Next.js con su toolchain, pipeline y Dockerfile propios. Se despliega como un contenedor adicional en la capstone-network (build standalone de Next.js).
 - Autenticación desde el navegador mediante OIDC Authorization Code + PKCE contra el realm paperless-ocr de Keycloak, con un cliente público nuevo search-ui. Para desarrollo y demo local se acepta como fallback documentado la inyección manual de un token; PKCE queda como camino definitivo.
 - El tráfico del navegador entra por Kong (coherente con el rol del gateway como único punto de entrada externo).
 
 Esta decisión **revisa y acota** la de 2026-11-08: la prohibición de UI nueva queda limitada a interfaces de gestión de documentos; se permite una interfaz mínima de solo lectura cuya única función es ejercitar el contrato del Microservicio de Búsqueda.
+
+## Revisión 2026-11-22
+
+En la versión original, la aplicación vivía como subdirectorio web/ dentro de search-service. El equipo revisó esa ubicación y la revirtió a favor de un repositorio independiente, aplicando el mismo criterio de frontera de ADR-0007: la UI es una unidad desplegable propia (contenedor standalone), con toolchain distinto (Next.js/React frente a NestJS) y un ciclo de vida atribuido a otro integrante; convivir en el mismo repositorio hubiera mezclado pipelines y lockfiles sin herramientas de monorepo. El costo aceptado es perder la co-versionación implícita: los cambios del contrato de búsqueda ahora requieren coordinación entre repositorios, al igual que ya ocurre con la ACL. La historia de usuario del trabajo vive en search-front-end#1; la issue original search-service#7 quedó cerrada con referencia.
 
 ## Alternativas consideradas
 
@@ -42,9 +46,11 @@ Esta decisión **revisa y acota** la de 2026-11-08: la prohibición de UI nueva 
 - El escenario de resiliencia (documentos ingeridos por el camino legado con el OCR caído) se puede mostrar en vivo.
 - Refuerza el rol de Kong como única puerta externa y el modelo OIDC completo del realm.
 - Un frontend React real deja una base extensible si el producto crece.
+- Repositorio propio (revisión 2026-11-22): pipeline, lockfile y releases de la UI quedan desacoplados del backend, coherente con la frontera de repositorios del proyecto.
 
 ### Negativas / riesgos
 
 - Next.js añade toolchain de frontend (node_modules, build, imagen propia) sobre una fase con el tiempo acotado; trade-off aceptado por el equipo a cambio de mantenibilidad.
 - Nuevo contenedor en el despliegue unificado y configuración del cliente público search-ui en Keycloak.
+- Repositorio separado (revisión 2026-11-22): los cambios del contrato /v1/search* ya no viajan en el mismo merge request que su consumidor; requiere coordinación explícita entre search-service y search-front-end.
 - La UI debe mantenerse deliberadamente mínima para no competir con la SPA ni expandir el alcance.
