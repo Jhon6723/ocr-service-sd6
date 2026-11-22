@@ -13,6 +13,8 @@ export interface LegacyParseBody {
   document_base64: string;
   external_reference: string;
   correlation_id: string;
+  /** Bloque opaco reenviado al job OCR y luego a OcrCompleted.metadata. */
+  metadata?: Record<string, unknown>;
 }
 
 const ACL_PARSE_SCRIPT = [
