@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import type * as amqp from 'amqplib';
 import { JobNotFoundError } from '../jobs/application/errors/job-not-found.error';
 import { JobNotProcessableError } from '../jobs/application/errors/job-not-processable.error';
@@ -7,7 +8,7 @@ import type { AmqpTopologyInitializer } from '../jobs/infrastructure/amqp/amqp-t
 import { AMQP_TOPOLOGY } from '../jobs/infrastructure/amqp/amqp-topology';
 import { AmqpConsumer } from './amqp-consumer';
 
-class FakeChannel {
+class FakeChannel extends EventEmitter {
   readonly prefetch = jest.fn().mockResolvedValue(undefined);
   readonly ack = jest.fn();
   readonly nack = jest.fn();
@@ -76,7 +77,9 @@ function createConsumer(): {
   const initializer = {
     setupTopology: jest.fn().mockResolvedValue(undefined),
   };
-  const connection = { close: jest.fn().mockResolvedValue(undefined) };
+  const connection = Object.assign(new EventEmitter(), {
+    close: jest.fn().mockResolvedValue(undefined),
+  });
   const channel = new FakeChannel();
   const consumer = new AmqpConsumer(
     channel as unknown as amqp.Channel,
@@ -294,5 +297,52 @@ describe('AmqpConsumer', () => {
     expect(channel.ack).toHaveBeenCalledTimes(1);
     expect(channel.close).toHaveBeenCalledTimes(1);
     expect(connection.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('drains the in-flight job before notifying an unexpected AMQP disconnect', async () => {
+    const { consumer, channel, execute, connection } = createConsumer();
+    let release!: () => void;
+    const processing = new Promise<ProcessJobResult>((resolve) => {
+      release = () => resolve(result('succeeded'));
+    });
+    execute.mockReturnValue(processing);
+    channel.ack.mockImplementation(() => {
+      throw new Error('Channel closed');
+    });
+
+    const onDisconnect = jest.fn();
+    consumer.onUnexpectedDisconnect(onDisconnect);
+    await consumer.onModuleInit();
+
+    channel.deliver(createMessage());
+    await flush();
+
+    (connection as unknown as EventEmitter).emit(
+      'error',
+      new Error('Connection reset by peer'),
+    );
+    (connection as unknown as EventEmitter).emit('close');
+    await flush();
+    expect(onDisconnect).not.toHaveBeenCalled();
+
+    release();
+    await processing;
+    await flush();
+
+    expect(onDisconnect).toHaveBeenCalledTimes(1);
+    expect(channel.sendToQueue).not.toHaveBeenCalled();
+  });
+
+  it('does not trigger unexpected disconnect callback during graceful shutdown', async () => {
+    const { consumer, connection } = createConsumer();
+    const onDisconnect = jest.fn();
+    consumer.onUnexpectedDisconnect(onDisconnect);
+    await consumer.onModuleInit();
+
+    await consumer.onApplicationShutdown();
+    (connection as unknown as EventEmitter).emit('close');
+    await flush();
+
+    expect(onDisconnect).not.toHaveBeenCalled();
   });
 });

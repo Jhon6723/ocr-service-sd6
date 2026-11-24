@@ -1,7 +1,13 @@
-import { Module } from '@nestjs/common';
+import { Logger, Module } from '@nestjs/common';
 import * as amqp from 'amqplib';
-import { validateRabbitMqUrl } from '../../../shared/config/rabbitmq.config';
+import {
+  validateRabbitMqConnectRetryConfig,
+  validateRabbitMqUrl,
+} from '../../../shared/config/rabbitmq.config';
+import { connectAmqpWithRetry } from './amqp-connection';
 import { AmqpTopologyInitializer } from './amqp-topology.initializer';
+
+const amqpLogger = new Logger('AmqpInfrastructureModule');
 
 @Module({
   providers: [
@@ -9,7 +15,18 @@ import { AmqpTopologyInitializer } from './amqp-topology.initializer';
       provide: 'AMQP_CONNECTION',
       useFactory: async (): Promise<amqp.ChannelModel> => {
         const url = validateRabbitMqUrl();
-        return amqp.connect(url);
+        const retryConfig = validateRabbitMqConnectRetryConfig();
+
+        return connectAmqpWithRetry(url, {
+          ...retryConfig,
+          onRetry: (attempt, maxAttempts, delayMs, error) => {
+            const reason =
+              error instanceof Error ? error.message : String(error);
+            amqpLogger.warn(
+              `RabbitMQ connection attempt ${attempt}/${maxAttempts} failed (${reason}); retrying in ${delayMs}ms`,
+            );
+          },
+        });
       },
     },
     {

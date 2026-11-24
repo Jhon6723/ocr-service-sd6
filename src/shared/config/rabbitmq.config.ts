@@ -1,9 +1,19 @@
+export interface RabbitMqConnectRetryConfig {
+  maxAttempts: number;
+  initialDelayMs: number;
+  maxDelayMs: number;
+}
+
 export interface RabbitMqConfig {
   url: string;
   publishTimeoutMs: number;
+  connectRetry: RabbitMqConnectRetryConfig;
 }
 
 export const RABBITMQ_PUBLISH_TIMEOUT_DEFAULT_MS = 5000;
+export const RABBITMQ_CONNECT_MAX_ATTEMPTS_DEFAULT = 10;
+export const RABBITMQ_CONNECT_INITIAL_DELAY_DEFAULT_MS = 500;
+export const RABBITMQ_CONNECT_MAX_DELAY_DEFAULT_MS = 5000;
 
 export function validateRabbitMqConfig(
   env: NodeJS.ProcessEnv = process.env,
@@ -15,6 +25,39 @@ export function validateRabbitMqConfig(
       env.RABBITMQ_PUBLISH_TIMEOUT_MS,
       RABBITMQ_PUBLISH_TIMEOUT_DEFAULT_MS,
     ),
+    connectRetry: validateRabbitMqConnectRetryConfig(env),
+  };
+}
+
+export function validateRabbitMqConnectRetryConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): RabbitMqConnectRetryConfig {
+  const maxAttempts = readPositiveInteger(
+    'RABBITMQ_CONNECT_MAX_ATTEMPTS',
+    env.RABBITMQ_CONNECT_MAX_ATTEMPTS,
+    RABBITMQ_CONNECT_MAX_ATTEMPTS_DEFAULT,
+  );
+  const initialDelayMs = readPositiveInteger(
+    'RABBITMQ_CONNECT_INITIAL_DELAY_MS',
+    env.RABBITMQ_CONNECT_INITIAL_DELAY_MS,
+    RABBITMQ_CONNECT_INITIAL_DELAY_DEFAULT_MS,
+  );
+  const maxDelayMs = readPositiveInteger(
+    'RABBITMQ_CONNECT_MAX_DELAY_MS',
+    env.RABBITMQ_CONNECT_MAX_DELAY_MS,
+    Math.max(RABBITMQ_CONNECT_MAX_DELAY_DEFAULT_MS, initialDelayMs),
+  );
+
+  if (maxDelayMs < initialDelayMs) {
+    throw new Error(
+      'RABBITMQ_CONNECT_MAX_DELAY_MS must be greater than or equal to RABBITMQ_CONNECT_INITIAL_DELAY_MS',
+    );
+  }
+
+  return {
+    maxAttempts,
+    initialDelayMs,
+    maxDelayMs,
   };
 }
 

@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events';
 import type * as amqp from 'amqplib';
 import type { JobQueuedMessage } from '../../domain/messages/job-queued.message';
 import type { OcrCompletedMessage } from '../../domain/messages/ocr-completed.message';
@@ -19,7 +20,7 @@ interface SendCall {
   options: amqp.Options.Publish;
 }
 
-class FakeConfirmChannel {
+class FakeConfirmChannel extends EventEmitter {
   readonly publish = jest.fn(
     (
       exchange: string,
@@ -252,5 +253,47 @@ describe('AmqpJobPublisher', () => {
 
     expect(channel.close).toHaveBeenCalledTimes(1);
     expect(connection.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('lazily establishes a new session after an unexpected connection close', async () => {
+    const initialChannel = new FakeConfirmChannel();
+    const initialConnection = Object.assign(new EventEmitter(), {
+      close: jest.fn().mockResolvedValue(undefined),
+    });
+    const recoveredChannel = new FakeConfirmChannel();
+    const recoveredConnection = Object.assign(new EventEmitter(), {
+      close: jest.fn().mockResolvedValue(undefined),
+    });
+    const reconnectSession = jest.fn().mockResolvedValue({
+      channel: recoveredChannel as unknown as amqp.ConfirmChannel,
+      connection: recoveredConnection as unknown as amqp.ChannelModel,
+    });
+    const warnings: string[] = [];
+
+    const publisher = new AmqpJobPublisher(
+      initialChannel as unknown as amqp.ConfirmChannel,
+      initialConnection as unknown as amqp.ChannelModel,
+      1000,
+      reconnectSession,
+      (warning) => warnings.push(warning),
+    );
+
+    initialConnection.emit('error', new Error('Socket closed abruptly'));
+    initialConnection.emit('close');
+
+    await publisher.publishJobQueued(queuedMessage, {
+      messageId: 'outbox-reconnected',
+      attempt: 1,
+    });
+
+    expect(reconnectSession).toHaveBeenCalledTimes(1);
+    expect(initialChannel.publishCalls).toHaveLength(0);
+    expect(recoveredChannel.publishCalls).toHaveLength(1);
+    expect(warnings.some((entry) => entry.includes('Socket closed abruptly'))).toBe(
+      true,
+    );
+    expect(
+      warnings.some((entry) => entry.includes('closed unexpectedly')),
+    ).toBe(true);
   });
 });
