@@ -41,7 +41,7 @@ services:
     volumes:
       - rabbitmq_data:/var/lib/rabbitmq
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -116,6 +116,7 @@ services:
         condition: service_completed_successfully
       keycloak:
         condition: service_healthy
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "healthcheck-api.cjs"]
       interval: 10s
@@ -132,6 +133,9 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgres://${OCR_DB_USER:-ocr}:${OCR_DB_PASSWORD:-ocr}@postgres:5432/${OCR_DB_NAME:-ocr}
       RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-ocr}:${RABBITMQ_DEFAULT_PASS:-ocr_dev_pass}@rabbitmq:5672
+      RABBITMQ_CONNECT_MAX_ATTEMPTS: ${RABBITMQ_CONNECT_MAX_ATTEMPTS:-10}
+      RABBITMQ_CONNECT_INITIAL_DELAY_MS: ${RABBITMQ_CONNECT_INITIAL_DELAY_MS:-500}
+      RABBITMQ_CONNECT_MAX_DELAY_MS: ${RABBITMQ_CONNECT_MAX_DELAY_MS:-5000}
       OUTBOX_RELAY_POLL_INTERVAL_MS: ${OUTBOX_RELAY_POLL_INTERVAL_MS:-1000}
       OUTBOX_RELAY_BATCH_SIZE: ${OUTBOX_RELAY_BATCH_SIZE:-10}
       OUTBOX_RELAY_MAX_ATTEMPTS: ${OUTBOX_RELAY_MAX_ATTEMPTS:-5}
@@ -141,6 +145,7 @@ services:
         condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "healthcheck-dependencies.cjs"]
       interval: 10s
@@ -157,6 +162,9 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgres://${OCR_DB_USER:-ocr}:${OCR_DB_PASSWORD:-ocr}@postgres:5432/${OCR_DB_NAME:-ocr}
       RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-ocr}:${RABBITMQ_DEFAULT_PASS:-ocr_dev_pass}@rabbitmq:5672
+      RABBITMQ_CONNECT_MAX_ATTEMPTS: ${RABBITMQ_CONNECT_MAX_ATTEMPTS:-10}
+      RABBITMQ_CONNECT_INITIAL_DELAY_MS: ${RABBITMQ_CONNECT_INITIAL_DELAY_MS:-500}
+      RABBITMQ_CONNECT_MAX_DELAY_MS: ${RABBITMQ_CONNECT_MAX_DELAY_MS:-5000}
       OCR_ENGINE: scribe
       S3_ENDPOINT: ${S3_ENDPOINT:-http://minio:9000}
       S3_BUCKET: ${S3_BUCKET:-ocr-artifacts}
@@ -171,6 +179,7 @@ services:
         condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
+    restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "healthcheck-dependencies.cjs"]
       interval: 10s

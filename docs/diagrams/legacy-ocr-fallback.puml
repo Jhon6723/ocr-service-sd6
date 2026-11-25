@@ -1,0 +1,111 @@
+@startuml
+title Fallback del plugin ACL al parser nativo\nAclOcrParser: degradacion en caliente + OcrCompleted diferido
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName sans-serif
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam roundCorner 8
+skinparam ArrowColor #334155
+skinparam ArrowThickness 1.5
+skinparam activity {
+  BorderColor #334155
+  FontColor #0F172A
+  BackgroundColor #EFF6FF
+}
+skinparam note {
+  BorderColor #94A3B8
+  BackgroundColor #FEFCE8
+  FontColor #0F172A
+}
+<style>
+activityDiagram {
+  .modern {
+    BackgroundColor #BBF7D0
+  }
+  .fallback {
+    BackgroundColor #FDE68A
+  }
+  .rollback {
+    BackgroundColor #E0E7FF
+  }
+  .fail {
+    BackgroundColor #FECACA
+  }
+  .selected {
+    BackgroundColor #DBEAFE
+  }
+}
+</style>
+
+|Paperless-ngx consume_file|
+start
+:Documento subido (consume_file);
+:Seleccion de parser\nscore(mime_type, filename);
+if (PAPERLESS_ACL_URL definida\ny PAPERLESS_ACL_SCORE > 0?) then (si)
+  :AclOcrParser seleccionado\n(score 20 > nativo 10); <<selected>>
+else (no)
+  :score() devuelve None\nparser nativo procesa todo; <<rollback>>
+  note right
+    Rollback estatico del Strangler:
+    el plugin no entra al registro
+    y no participa en la seleccion.
+  end note
+  stop
+endif
+
+|AclOcrParser plugin delgado|
+:parse(document_path);
+:_post_parse()\nPOST /acl/v1/parse;
+if (Respuesta OK de la ACL?) then (si)
+  :Traduce la respuesta a las\nsalidas del parser (text, archive, meta); <<modern>>
+  note right
+    Camino moderno: el Worker OCR
+    ya publico OcrCompleted via
+    outbox propio (ocr.events).
+  end note
+else (AclUnavailableError:\nDNS / timeout / 5xx / token)
+  if (PAPERLESS_ACL_FALLBACK activo?) then (si)
+    :load_native_parser_class()\nRasterisedDocumentParser; <<fallback>>
+    :native.parse(mismo archivo)\nTesseract en el mismo proceso Celery; <<fallback>>
+    if (Exito del parser nativo?) then (si)
+      :Copia salidas a self._*\n(text, archive_path, page_count, date, meta); <<fallback>>
+      :processed_by_legacy_path = True\nwrite_marker(md5 -> JSON) en acl-legacy-markers\nsignals.register() (lazy); <<fallback>>
+    else (no)
+      :ParseError\n(consume falla); <<fail>>
+      stop
+    endif
+  else (no)
+    :re-raise -> ParseError\n(consume falla); <<fail>>
+    stop
+  endif
+endif
+
+|Paperless-ngx post-commit|
+:signal document_consumption_finished;
+:on_document_finished(document,\noriginal_file);
+if (Existe marcador\nmd5(original_file)?) then (si — vino del fallback)
+  :transaction.on_commit(save_event); <<fallback>>
+  :refresh_from_db() +\nread_permissions (django-guardian); <<fallback>>
+  :build_event + enqueue()\nJSON atomico -> ocr-event-outbox; <<fallback>>
+  :clear_marker(); <<fallback>>
+else (no — camino moderno)
+  :return sin hacer nada\n(evita OcrCompleted duplicado); <<modern>>
+  stop
+endif
+
+|paperless-ocr-events|
+:loop drain del outbox dir;
+:pika -> exchange ocr.events\nrouting key: ocr.completed.v1\n(confirm + mandatory);
+
+|Indexador de busqueda|
+:Consume OcrCompleted\ne indexa en Elasticsearch;
+stop
+
+legend bottom
+  |= Color / Elemento |= Significado |
+  | Verde (modern) | Camino moderno: ACL -> API OCR -> Worker -> OcrCompleted |
+  | Amarillo (fallback) | Degradacion en caliente dentro de parse() + OcrCompleted diferido |
+  | Violeta (rollback) | Rollback estatico por configuracion (score = None) |
+  | Rojo (fail) | Fallo terminal de consume_file |
+endlegend
+@enduml

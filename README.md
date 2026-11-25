@@ -117,7 +117,7 @@ El archivo `.env.example` contiene la lista completa; este resumen agrupa las va
 | Paperless-ngx | `PAPERLESS_DB_PASSWORD`, `PAPERLESS_ADMIN_*`, `PAPERLESS_URL`, `PAPERLESS_CSRF_TRUSTED_ORIGINS`, `PAPERLESS_ACL_URL`, `PAPERLESS_ACL_SCORE`, `PAPERLESS_ACL_TIMEOUT`, `PAPERLESS_ACL_OAUTH_*` | Parser delgado, llamada OAuth2 a la ACL y origen público del gateway (evita el 403 CSRF de Django al entrar por Kong). |
 | Keycloak | `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD`, `KEYCLOAK_HOSTNAME` | IdP y realm `paperless-ocr`. |
 | Kong | `KONG_PROXY_PORT`, `KONG_ADMIN_PORT`, `KONG_LOG_LEVEL` | Gateway de borde (Fase 2): entrada única HTTP delante de Paperless-ngx y del Microservicio de Búsqueda. |
-| Relay del outbox | `OUTBOX_RELAY_POLL_INTERVAL_MS`, `OUTBOX_RELAY_BATCH_SIZE`, `OUTBOX_RELAY_MAX_ATTEMPTS`, `RABBITMQ_PUBLISH_TIMEOUT_MS` | Polling, tamaño de lote y reintentos de publicación. |
+| Relay del outbox y conexión AMQP | OUTBOX_RELAY_POLL_INTERVAL_MS, OUTBOX_RELAY_BATCH_SIZE, OUTBOX_RELAY_MAX_ATTEMPTS, RABBITMQ_PUBLISH_TIMEOUT_MS, RABBITMQ_CONNECT_MAX_ATTEMPTS, RABBITMQ_CONNECT_INITIAL_DELAY_MS, RABBITMQ_CONNECT_MAX_DELAY_MS | Polling, tamaño de lote, timeout de confirmación y backoff exponencial de conexión inicial/reconexión AMQP para relay y Worker. |
 | Búsqueda | SEARCH_OAUTH_*, SEARCH_UI_CLIENT_ID, SEARCH_DEMO_* | Credenciales de desarrollo del realm para el Microservicio de Búsqueda y la mini UI (Fase 2). |
 
 ### Realm Keycloak y credenciales de desarrollo
