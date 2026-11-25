@@ -12,6 +12,12 @@ build/
 .env
 .env.*
 !.env.example
+!.env.production.example
+
+# Artefactos que prototype/ci-cd/deploy.sh renderiza en la VM (ADR-0018)
+keycloak/realm-export.prod.json
+gateway/kong.prod.yml
+deploys/
 
 # Cachés y artefactos de herramientas
 .jest-cache/
