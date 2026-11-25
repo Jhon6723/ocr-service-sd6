@@ -1,0 +1,219 @@
+# Stack de observabilidad del Laboratorio E.9 (issue #61), actividad 2.
+# Cubre solo logs (Loki + Promtail) y metricas (Prometheus + cAdvisor +
+# Node Exporter). Tempo, Grafana y dashboards quedan para los prompts 2 y 3.
+#
+# El proyecto usa un nombre propio para no chocar con el proyecto Compose del
+# stack principal (ocr-service).
+name: observability
+
+# La red capstone-network la crea el docker-compose.yml de la raiz del
+# repositorio (o a mano con "docker network create capstone-network"). Debe
+# existir antes de levantar este stack:
+#   docker network create capstone-network
+#
+# Los servicios de aplicacion (ocr-api, acl, search-api, rabbitmq) se
+# descubren por su nombre de servicio dentro de esa red.
+#
+# Puertos publicados: solo Loki y Prometheus, y solo en loopback
+# (127.0.0.1), de modo que este mismo archivo es seguro en la VM de Azure.
+# cAdvisor y Node Exporter no publican puertos; solo Prometheus los alcanza
+# dentro de capstone-network.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  # Loki corre como UID 10001 y Prometheus como nobody (65534); los volumenes
+  # nombrados se crean propiedad de root. Este init ajusta la propiedad una vez
+  # y termina, para no tener que ejecutar esos servicios como root.
+  permissions-init:
+    image: busybox:1.37.0
+    container_name: observability-permissions-init
+    command:
+      [
+        "sh",
+        "-c",
+        "chown -R 10001:10001 /loki && chown -R 65534:65534 /prometheus",
+      ]
+    volumes:
+      - loki_data:/loki
+      - prometheus_data:/prometheus
+    restart: "no"
+    network_mode: "none"
+    logging: *default-logging
+
+  loki:
+    image: grafana/loki:3.6.0
+    container_name: observability-loki
+    restart: unless-stopped
+    depends_on:
+      permissions-init:
+        condition: service_completed_successfully
+    command: ["-config.file=/etc/loki/loki-config.yml"]
+    ports:
+      - "127.0.0.1:${LOKI_PORT:-3100}:3100"
+    volumes:
+      - ./loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki_data:/loki
+    # La imagen oficial de Loki 3.x es distroless: no trae sh, curl ni wget.
+    # Por eso el healthcheck invoca el propio binario (lo unico disponible en
+    # /usr/bin). La disponibilidad real se comprueba con las consultas LogQL
+    # de la verificacion.
+    healthcheck:
+      test: ["CMD", "/usr/bin/loki", "-version"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    mem_limit: 512m
+    logging: *default-logging
+    networks:
+      - capstone
+
+  promtail:
+    image: grafana/promtail:3.6.0
+    container_name: observability-promtail
+    restart: unless-stopped
+    depends_on:
+      loki:
+        condition: service_healthy
+    command: ["-config.file=/etc/promtail/promtail-config.yml"]
+    volumes:
+      - ./promtail/promtail-config.yml:/etc/promtail/promtail-config.yml:ro
+      # ADVERTENCIA: montar el socket de Docker en solo lectura sigue dando al
+      # contenedor acceso de lectura a la API del daemon, es decir, control
+      # suficiente para inspeccionar todos los contenedores del host. Es el
+      # mecanismo estandar de docker_sd_configs, pero debe limitarse a entornos
+      # de desarrollo o a un host dedicado de observabilidad.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # docker_sd_configs calcula __path__ como
+      # /var/lib/docker/containers/<id>/<id>-json.log; el montaje replica esa
+      # ruta dentro del contenedor en solo lectura.
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - promtail_positions:/var/lib/promtail
+    # Promtail 3.6.0 trae bash pero no curl ni wget; se usa /dev/tcp de bash
+    # contra /ready, igual que hace el healthcheck de Keycloak en la raiz.
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9080 && printf \"GET /ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n\" >&3 && grep -q \"200 OK\" <&3'",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: 128m
+    logging: *default-logging
+    networks:
+      - capstone
+
+  prometheus:
+    image: prom/prometheus:v3.6.0
+    container_name: observability-prometheus
+    restart: unless-stopped
+    depends_on:
+      permissions-init:
+        condition: service_completed_successfully
+      cadvisor:
+        condition: service_healthy
+      node-exporter:
+        condition: service_healthy
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      # Retencion de 7 dias (disco limitado en la VM).
+      - "--storage.tsdb.retention.time=7d"
+      - "--web.enable-lifecycle"
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    # La imagen de Prometheus si trae /bin/wget.
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:9090/-/healthy"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    mem_limit: 512m
+    logging: *default-logging
+    networks:
+      - capstone
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.52.1
+    container_name: observability-cadvisor
+    restart: unless-stopped
+    # Sin privileged: se montan en solo lectura las rutas recomendadas por la
+    # documentacion de cAdvisor y se expone /dev/kmsg. Si alguna metrica de
+    # host faltara en otra plataforma, revisar la nota de limitaciones al final.
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /sys/fs/cgroup:/sys/fs/cgroup:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    devices:
+      - /dev/kmsg
+    command:
+      - "--docker_only=true"
+      - "--housekeeping_interval=30s"
+      - "--store_container_labels=false"
+      - "--whitelisted_container_labels=com.docker.compose.service,com.docker.compose.project"
+    # La imagen de cAdvisor si trae /usr/bin/wget.
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    mem_limit: 256m
+    logging: *default-logging
+    networks:
+      - capstone
+
+  node-exporter:
+    image: prom/node-exporter:v1.10.0
+    container_name: observability-node-exporter
+    restart: unless-stopped
+    command:
+      - "--path.rootfs=/host"
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    # La imagen de Node Exporter si trae /bin/wget. v1.10.0 ya no expone
+    # /-/healthy (devuelve 404), asi que se comprueba /metrics.
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:9100/metrics"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    mem_limit: 128m
+    logging: *default-logging
+    networks:
+      - capstone
+
+volumes:
+  loki_data:
+  promtail_positions:
+  prometheus_data:
+
+networks:
+  capstone:
+    name: capstone-network
+    external: true
+
+# Limitaciones conocidas segun plataforma:
+# - Este archivo se probo en Linux (Ubuntu) con Docker Engine, que es el
+#   destino real de la VM de Azure for Students. En Docker Desktop
+#   (Windows/Mac) cAdvisor y Node Exporter quedan detras de la VM ligera de
+#   Docker: las metricas de contenedor son aproximadas, /var/lib/docker no es
+#   el almacenamiento real del host y las metricas de CPU, disco y red del
+#   host no representan al equipo. Para cifras fieles usar Linux.

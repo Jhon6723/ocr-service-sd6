@@ -1,0 +1,90 @@
+# Promtail 3.x: descubre contenedores por la API de Docker y envia sus logs a
+# Loki. Solo se recolectan contenedores conectados a capstone-network.
+#
+# ADVERTENCIA DE SEGURIDAD: montar /var/run/docker.sock, aunque sea en solo
+# lectura, da acceso a la API del daemon de Docker. Cualquiera con control de
+# este contenedor puede enumerar e inspeccionar todos los contenedores del
+# host. Es el mecanismo estandar de docker_sd_configs y se acepta aqui por ser
+# un entorno de desarrollo; en produccion conviene un socket-proxy con lista
+# blanca de endpoints o el plugin de logs de Docker hacia Loki.
+
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  # Persistido en un volumen nombrado para no reingerir al reiniciar.
+  filename: /var/lib/promtail/positions.yaml
+
+clients:
+  - url: http://loki:3100/loki/api/v1/push
+
+scrape_configs:
+  - job_name: docker
+    docker_sd_configs:
+      - host: unix:///var/run/docker.sock
+        refresh_interval: 5s
+        # Filtro nativo de la API de Docker: solo contenedores conectados a
+        # capstone-network. Es mas fiable que filtrar despues por metadatos.
+        filters:
+          - name: network
+            values:
+              - capstone-network
+        # Genera un target por cada red del contenedor; el keep de abajo deja
+        # solo el de capstone-network. Necesario para contenedores conectados a
+        # varias redes, como search-api.
+        match_first_network: false
+    relabel_configs:
+      # Cada contenedor genera un target por cada red a la que pertenece.
+      # Nos quedamos solo con los de capstone-network.
+      - source_labels: ["__meta_docker_network_name"]
+        regex: "capstone-network"
+        action: keep
+      # container es el nombre real del contenedor, sin la barra inicial.
+      - source_labels: ["__meta_docker_container_name"]
+        regex: "/(.*)"
+        target_label: container
+      # compose_service es el nombre de servicio del docker-compose, si existe.
+      - source_labels: ["__meta_docker_container_label_com_docker_compose_service"]
+        target_label: compose_service
+    pipeline_stages:
+      # Evita que el propio stack de observabilidad se autoingiera (bucle de
+      # logs de Loki/Promtail/Prometheus hacia Loki). Se hace en el pipeline y
+      # no con un relabel drop porque el tailer de Docker seguiria leyendo el
+      # archivo y enviaria streams sin labels.
+      - match:
+          selector: '{container=~"observability-.*"}'
+          action: drop
+      # Extrae los campos del JsonLogger. drop_malformed: false permite que las
+      # lineas no-JSON (kong, keycloak, postgres, rabbitmq) sigan su curso sin
+      # romper el pipeline.
+      - json:
+          drop_malformed: false
+          expressions:
+            timestamp: timestamp
+            level: level
+            service: service
+            correlation_id: correlation_id
+            job_id: job_id
+            message: message
+            context: context
+            trace: trace
+            trace_id: trace_id
+      # Usa el timestamp RFC3339Nano del propio log. En lineas no-JSON el campo
+      # no existe y action_on_failure: fudge aplica la hora de lectura.
+      - timestamp:
+          source: timestamp
+          format: RFC3339Nano
+          action_on_failure: fudge
+      # Labels de baja cardinalidad. container y compose_service ya vienen de
+      # relabel_configs; aqui solo se agregan service y level del JSON.
+      - labels:
+          service:
+          level:
+      # Alta cardinalidad fuera del indice: correlation_id, job_id y trace_id
+      # quedan como structured metadata y se filtran en LogQL, por ejemplo:
+      #   {service="ocr-service"} | correlation_id="abc"
+      - structured_metadata:
+          correlation_id:
+          job_id:
+          trace_id:
