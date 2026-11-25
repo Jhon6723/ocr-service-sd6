@@ -17,12 +17,19 @@ import { resolveCorrelationId } from '../shared/logging/correlation-id';
 import { runWithLogContext } from '../shared/logging/log-context';
 import { PoisonMessageError } from './poison-message.error';
 
+type EventSource = {
+  on?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+};
+
 @Injectable()
 export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(AmqpConsumer.name);
   private isShuttingDown = false;
+  private connectionLost = false;
   private activeConsumerTag: string | null = null;
   private inFlight: Promise<void> | null = null;
+  private disconnectListener: (() => void) | null = null;
+  private disconnectNotified = false;
 
   constructor(
     @Inject('AMQP_CHANNEL') private readonly channel: amqp.Channel,
@@ -34,8 +41,17 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
   ) {}
 
   async onModuleInit(): Promise<void> {
+    this.attachLifecycleListeners();
     await this.topologyInitializer.setupTopology();
     await this.startConsuming();
+  }
+
+  onUnexpectedDisconnect(listener: () => void): void {
+    this.disconnectListener = listener;
+
+    if (this.connectionLost && !this.disconnectNotified) {
+      void this.drainAndNotifyDisconnect();
+    }
   }
 
   async startConsuming(): Promise<void> {
@@ -142,34 +158,39 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
           switch (result.outcome) {
             case 'succeeded':
             case 'already_succeeded':
-              this.channel.ack(msg);
-              this.logger.log(
-                `Job ${command.jobId} ${result.outcome} and acknowledged.`,
-              );
+              if (this.safeAck(msg)) {
+                this.logger.log(
+                  `Job ${command.jobId} ${result.outcome} and acknowledged.`,
+                );
+              }
               break;
             case 'retry':
-              this.channel.ack(msg);
-              this.logger.warn(
-                `Job ${command.jobId} had a transient failure; the outbox row is committed and the relay will publish the retry.`,
-              );
+              if (this.safeAck(msg)) {
+                this.logger.warn(
+                  `Job ${command.jobId} had a transient failure; the outbox row is committed and the relay will publish the retry.`,
+                );
+              }
               break;
             case 'duplicate':
-              this.channel.ack(msg);
-              this.logger.warn(
-                `Duplicate messageId ${command.messageId} for job ${command.jobId}; acknowledged without rerunning OCR.`,
-              );
+              if (this.safeAck(msg)) {
+                this.logger.warn(
+                  `Duplicate messageId ${command.messageId} for job ${command.jobId}; acknowledged without rerunning OCR.`,
+                );
+              }
               break;
             case 'failed':
-              this.channel.nack(msg, false, false);
-              this.logger.error(
-                `Job ${command.jobId} failed permanently; nacked to the DLQ.`,
-              );
+              if (this.safeNack(msg)) {
+                this.logger.error(
+                  `Job ${command.jobId} failed permanently; nacked to the DLQ.`,
+                );
+              }
               break;
             case 'dead_lettered':
-              this.channel.nack(msg, false, false);
-              this.logger.error(
-                `Job ${command.jobId} exhausted its attempts; nacked to the DLQ.`,
-              );
+              if (this.safeNack(msg)) {
+                this.logger.error(
+                  `Job ${command.jobId} exhausted its attempts; nacked to the DLQ.`,
+                );
+              }
               break;
           }
         } catch (error) {
@@ -177,7 +198,7 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
             error instanceof JobNotFoundError ||
             error instanceof JobNotProcessableError
           ) {
-            this.channel.nack(msg, false, false);
+            this.safeNack(msg);
             this.logger.error(
               `Message for job ${command.jobId} rejected permanently: ${error.message}`,
             );
@@ -269,5 +290,90 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
     if (this.inFlight === run) {
       this.inFlight = null;
     }
+  }
+
+  private safeAck(msg: amqp.ConsumeMessage): boolean {
+    try {
+      this.channel.ack(msg);
+      return true;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Failed to acknowledge message on AMQP channel (${reason}); deduplication will absorb redelivery.`,
+      );
+      return false;
+    }
+  }
+
+  private safeNack(msg: amqp.ConsumeMessage): boolean {
+    try {
+      this.channel.nack(msg, false, false);
+      return true;
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.logger.warn(`Failed to nack message on AMQP channel (${reason}).`);
+      return false;
+    }
+  }
+
+  private attachLifecycleListeners(): void {
+    const channelSource = this.channel as unknown as EventSource;
+    const connectionSource = this.connection as unknown as
+      | EventSource
+      | undefined;
+
+    if (typeof channelSource.on === 'function') {
+      channelSource.on('error', (error: unknown) => {
+        if (!this.isShuttingDown) {
+          const reason = error instanceof Error ? error.message : String(error);
+          this.logger.error(`AMQP consumer channel error: ${reason}`);
+        }
+      });
+      channelSource.on('close', () => {
+        this.handleUnexpectedClose('AMQP consumer channel closed unexpectedly');
+      });
+    }
+
+    if (connectionSource && typeof connectionSource.on === 'function') {
+      connectionSource.on('error', (error: unknown) => {
+        if (!this.isShuttingDown) {
+          const reason = error instanceof Error ? error.message : String(error);
+          this.logger.error(`AMQP consumer connection error: ${reason}`);
+        }
+      });
+      connectionSource.on('close', () => {
+        this.handleUnexpectedClose(
+          'AMQP consumer connection closed unexpectedly',
+        );
+      });
+    }
+  }
+
+  private handleUnexpectedClose(reason: string): void {
+    if (this.isShuttingDown || this.connectionLost) {
+      return;
+    }
+
+    this.connectionLost = true;
+    this.activeConsumerTag = null;
+    this.logger.error(
+      `${reason}; draining in-flight job before terminating for recovery.`,
+    );
+    void this.drainAndNotifyDisconnect();
+  }
+
+  private async drainAndNotifyDisconnect(): Promise<void> {
+    if (this.disconnectNotified || !this.disconnectListener) {
+      return;
+    }
+
+    this.disconnectNotified = true;
+    const inFlight = this.inFlight;
+
+    if (inFlight !== null) {
+      await inFlight.catch(() => undefined);
+    }
+
+    this.disconnectListener();
   }
 }

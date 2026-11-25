@@ -32,9 +32,23 @@ export const OUTBOX_RELAY_PUBLISHER = Symbol('OUTBOX_RELAY_PUBLISHER');
       provide: OUTBOX_RELAY_PUBLISHER,
       useFactory: async (): Promise<JobPublisher> => {
         const config = validateRabbitMqConfig();
+        const logger = new JsonLogger('ocr-relay');
+
         return AmqpJobPublisher.connect(
           config.url,
           config.publishTimeoutMs,
+          {
+            ...config.connectRetry,
+            onRetry: (attempt, maxAttempts, delayMs, error) => {
+              const reason =
+                error instanceof Error ? error.message : String(error);
+              logger.warn(
+                `RabbitMQ connection attempt ${attempt}/${maxAttempts} failed (${reason}); retrying in ${delayMs}ms`,
+                'AmqpJobPublisher',
+              );
+            },
+          },
+          (warning) => logger.warn(warning, 'AmqpJobPublisher'),
         );
       },
     },
