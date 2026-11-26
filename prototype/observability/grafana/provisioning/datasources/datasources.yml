@@ -1,0 +1,62 @@
+# Aprovisionamiento declarativo de los tres datasources del stack.
+# Los uid son fijos y estables porque el dashboard del prompt 3 los referencia.
+# Ningun datasource lleva secretos: todos hablan por HTTP dentro de
+# capstone-network.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    editable: false
+    jsonData:
+      maxLines: 1000
+      # trace_id y correlation_id son structured metadata en Loki, no texto
+      # dentro de la linea. matcherType: label permite crear el enlace interno
+      # a Tempo a partir de la clave trace_id. Grafana >= 10.4 lo soporta.
+      derivedFields:
+        - name: trace_id
+          matcherType: label
+          matcherRegex: "trace_id"
+          datasourceUid: tempo
+          url: "$${__value.raw}"
+          urlDisplayLabel: "Ver traza"
+
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    editable: false
+    jsonData:
+      # Salto de una traza a los logs correlacionados en Loki. El trace_id se
+      # filtra como label (structured metadata) y, cuando el span trae
+      # service.name, tambien se acota por el label service.
+      tracesToLogsV2:
+        datasourceUid: loki
+        filterByTraceID: true
+        filterBySpanID: false
+        spanStartTimeShift: "-1h"
+        spanEndTimeShift: "1h"
+        tags:
+          - key: "service.name"
+            value: "service"
+        customQuery: true
+        query: '{service="$${__span.tags.service.name}"} | trace_id="$${__span.traceId}"'
+      # El service map y el node graph se alimentan de Prometheus. Para que el
+      # service map tenga datos hace falta el metrics-generator de Tempo, que
+      # no forma parte de este prompt.
+      serviceMap:
+        datasourceUid: prometheus
+      nodeGraph:
+        enabled: true

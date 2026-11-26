@@ -1,6 +1,7 @@
-# Stack de observabilidad del Laboratorio E.9 (issue #61), actividad 2.
-# Cubre solo logs (Loki + Promtail) y metricas (Prometheus + cAdvisor +
-# Node Exporter). Tempo, Grafana y dashboards quedan para los prompts 2 y 3.
+# Stack de observabilidad del Laboratorio E.9 (issue #61).
+# Cubre logs (Loki + Promtail), metricas (Prometheus + cAdvisor + Node
+# Exporter) y trazas (Tempo), con Grafana aprovisionado de forma declarativa.
+# Los dashboards quedan para el prompt 3.
 #
 # El proyecto usa un nombre propio para no chocar con el proyecto Compose del
 # stack principal (ocr-service).
@@ -26,9 +27,10 @@ x-logging: &default-logging
     max-file: "3"
 
 services:
-  # Loki corre como UID 10001 y Prometheus como nobody (65534); los volumenes
-  # nombrados se crean propiedad de root. Este init ajusta la propiedad una vez
-  # y termina, para no tener que ejecutar esos servicios como root.
+  # Loki y Tempo corren como UID 10001, Prometheus como nobody (65534) y
+  # Grafana como UID 472; los volumenes nombrados se crean propiedad de root.
+  # Este init ajusta la propiedad una vez y termina, para no tener que ejecutar
+  # esos servicios como root.
   permissions-init:
     image: busybox:1.37.0
     container_name: observability-permissions-init
@@ -36,11 +38,13 @@ services:
       [
         "sh",
         "-c",
-        "chown -R 10001:10001 /loki && chown -R 65534:65534 /prometheus",
+        "chown -R 10001:10001 /loki && chown -R 65534:65534 /prometheus && chown -R 10001:10001 /tempo && chown -R 472:472 /grafana",
       ]
     volumes:
       - loki_data:/loki
       - prometheus_data:/prometheus
+      - tempo_data:/tempo
+      - grafana_data:/grafana
     restart: "no"
     network_mode: "none"
     logging: *default-logging
@@ -145,6 +149,69 @@ services:
     networks:
       - capstone
 
+  tempo:
+    image: grafana/tempo:2.9.1
+    container_name: observability-tempo
+    restart: unless-stopped
+    depends_on:
+      permissions-init:
+        condition: service_completed_successfully
+    command: ["-config.file=/etc/tempo/tempo.yml"]
+    volumes:
+      - ./tempo/tempo.yml:/etc/tempo/tempo.yml:ro
+      - tempo_data:/var/tempo
+    # La imagen trae /busybox/wget; /ready responde 200 cuando Tempo esta listo.
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3200/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    mem_limit: 512m
+    logging: *default-logging
+    networks:
+      - capstone
+
+  grafana:
+    image: grafana/grafana:12.4.0
+    container_name: observability-grafana
+    restart: unless-stopped
+    depends_on:
+      permissions-init:
+        condition: service_completed_successfully
+      tempo:
+        condition: service_healthy
+      loki:
+        condition: service_healthy
+      prometheus:
+        condition: service_healthy
+    environment:
+      # Cambiar GRAFANA_ADMIN_PASSWORD en la VM de Azure; el default solo es
+      # valido para desarrollo local.
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3030}:3000"
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana_data:/var/lib/grafana
+    # La imagen trae /usr/bin/wget y /usr/bin/curl.
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    mem_limit: 256m
+    logging: *default-logging
+    networks:
+      - capstone
+
   cadvisor:
     image: gcr.io/cadvisor/cadvisor:v0.52.1
     container_name: observability-cadvisor
@@ -204,6 +271,8 @@ volumes:
   loki_data:
   promtail_positions:
   prometheus_data:
+  tempo_data:
+  grafana_data:
 
 networks:
   capstone:

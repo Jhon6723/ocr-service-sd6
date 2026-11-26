@@ -16,6 +16,20 @@ scrape_configs:
     static_configs:
       - targets: ["node-exporter:9100"]
 
+  # Jobs del propio stack de observabilidad. Loki, Tempo y Grafana exponen
+  # /metrics en sus puertos HTTP habituales.
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]
+
+  - job_name: tempo
+    static_configs:
+      - targets: ["tempo:3200"]
+
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]
+
   # RabbitMQ expone el plugin rabbitmq_prometheus en 15692. En la imagen
   # rabbitmq:3.13.7-management-alpine ya viene habilitado (verificado con
   # rabbitmq-plugins list -e), por lo que no se toca el stack raiz.
