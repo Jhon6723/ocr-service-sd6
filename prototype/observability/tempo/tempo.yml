@@ -1,0 +1,35 @@
+# Tempo 2.x en modo monolito con almacenamiento local en disco.
+# Los receptores OTLP y la API HTTP solo son accesibles dentro de
+# capstone-network; no se publican puertos al host.
+multitenancy_enabled: false
+
+server:
+  http_listen_port: 3200
+  grpc_listen_port: 9095
+  log_level: info
+
+distributor:
+  receivers:
+    otlp:
+      protocols:
+        grpc:
+          endpoint: 0.0.0.0:4317
+        http:
+          endpoint: 0.0.0.0:4318
+
+storage:
+  trace:
+    backend: local
+    local:
+      path: /var/tempo/traces
+    wal:
+      path: /var/tempo/wal
+
+compactor:
+  compaction:
+    # 7 dias = 168 horas.
+    block_retention: 168h
+
+# Desactiva el reporte de uso a Grafana Labs.
+usage_report:
+  reporting_enabled: false

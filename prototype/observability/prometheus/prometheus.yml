@@ -1,0 +1,65 @@
+# Prometheus 3.x. Retencion de 7 dias configurada por flag en docker-compose.yml.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]
+
+  - job_name: node-exporter
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  # Jobs del propio stack de observabilidad. Loki, Tempo y Grafana exponen
+  # /metrics en sus puertos HTTP habituales.
+  - job_name: loki
+    static_configs:
+      - targets: ["loki:3100"]
+
+  - job_name: tempo
+    static_configs:
+      - targets: ["tempo:3200"]
+
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]
+
+  # RabbitMQ expone el plugin rabbitmq_prometheus en 15692. En la imagen
+  # rabbitmq:3.13.7-management-alpine ya viene habilitado (verificado con
+  # rabbitmq-plugins list -e), por lo que no se toca el stack raiz.
+  # Estara UP solo mientras el stack principal este corriendo.
+  - job_name: rabbitmq
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+
+  # Los tres jobs de aplicacion quedaran DOWN hasta que aterricen sus
+  # endpoints /metrics. Es esperado:
+  # - ocr-api y acl: pendientes de ocr-service#62.
+  # - search: pendiente de search-service#8. El servicio real es search-api
+  #   (puerto 3000) segun ../search-service/docker-compose.yml.
+  - job_name: ocr-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["ocr-api:3001"]
+        labels:
+          service: ocr-api
+
+  - job_name: acl
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["acl:3000"]
+        labels:
+          service: acl
+
+  - job_name: search
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["search-api:3000"]
+        labels:
+          service: search-service
