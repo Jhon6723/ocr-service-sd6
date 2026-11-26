@@ -191,6 +191,33 @@ el bucket correspondiente. Los paneles de recursos usan cAdvisor y filtran por
 la etiqueta container_label_com_docker_compose_service, que es la que expone
 este entorno para los servicios ocr-api, ocr-worker, ocr-relay, acl y search.
 
+### Convencion del label service en los tres dominios
+
+La variable service del dashboard filtra tres dominios que hoy usan nombres
+distintos para el mismo servicio; las opciones de la variable cubren ambos
+conjuntos a proposito:
+
+| Servicio | Label en logs (Loki) | Label en cAdvisor (compose) | Convencion metricas (#62, #8) |
+| --- | --- | --- | --- |
+| API OCR | ocr-api | ocr-api | ocr-api |
+| Relay outbox | ocr-relay | ocr-relay | ocr-relay |
+| Worker | ocr-worker | ocr-worker | ocr-worker |
+| ACL | acl-service | acl | acl |
+| API Busqueda | search-api | search-api | search |
+| Indexer | search-indexer, search-indexer-amqp, search-indexer-consumer | search-indexer | search |
+
+Los filtros usan regex ancladas (service=~"valor" exige coincidencia total,
+no substring): por eso acl no coincide con acl-service en Loki y
+search-indexer no coincide con search-indexer-consumer. La opcion
+search-indexer.* de la variable cubre las tres variantes del indexer.
+
+Regla para ocr-service#62 y search-service#8: al instrumentar, emitir el
+label service con el MISMO nombre que el campo service del JsonLogger de cada
+servicio (ocr-api, ocr-relay, ocr-worker, acl-service, search-api,
+search-indexer). Si la convencion final difiere de la tabla anterior,
+actualizar la tabla y las opciones de la variable service del dashboard en la
+misma issue; no dejar que converjan por accidente en la revision de #65.
+
 ## Targets de Prometheus
 
 | Target | Estado esperado |
