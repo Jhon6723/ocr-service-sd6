@@ -32,7 +32,9 @@ contenedores de capstone-network (logs json-file)
     Promtail  --->  Loki  <---  Grafana Explore y paneles de logs
                        ^
                        |
-aplicaciones (ocr-api, acl, search) ---> /metrics ---> Prometheus ---> Grafana
+aplicaciones (ocr-api, acl, search) ---------> /metrics --------------> Prometheus ---> Grafana
+infraestructura (cadvisor, node-exporter) ---> /metrics -------------->     ^
+RabbitMQ (plugin 15692) ---------------------> /metrics/per-object --->     |
         |
         +------ OTLP 4317/4318 ------> Tempo ---> Grafana (trazas)
 ```
@@ -125,8 +127,8 @@ y monta esa carpeta en solo lectura.
 
 El dashboard se actualiza cada 10 segundos y abre con un rango de los ultimos
 30 minutos. Incluye una variable multi de servicio con los valores ocr-api,
-acl y search (mas la opcion All) y dos variables de texto para correlation_id
-y job_id.
+ocr-relay, ocr-worker, acl, acl-service, search, search-api y search-indexer.*
+(mas la opcion All) y dos variables de texto para correlation_id y job_id.
 
 La edicion desde la interfaz queda deshabilitada (editable false en el JSON y
 allowUiUpdates false en el provider). La fuente de verdad es el JSON versionado:
@@ -142,7 +144,7 @@ En Grafana, abra Explore y seleccione el datasource Loki. Ejemplos de LogQL:
 ```
 
 ```logql
-{service=~"ocr-api|acl|search"} |= "error"
+{service=~"ocr-api|acl-service|search-api|search-indexer.*"} |= "error"
 ```
 
 ```logql
@@ -311,4 +313,11 @@ llegue a Loki.
   reciente), cAdvisor v0.52.x no resuelve la capa de escritura de los
   contenedores y solo exporta el cgroup raiz, sin labels de compose. Se
   resolvio subiendo a v0.55.1, que soporta ese store. La version minima
-  requerida es v0.53 o superior.
+  requerida es v0.53 o superior. Ademas, si el panel de memoria muestra datos
+  pero el de CPU queda vacio, verifique que max_housekeeping_interval de
+  cAdvisor sea menor o igual al scrape_interval de Prometheus (15s), para que
+  existan al menos dos muestras dentro de la ventana de rate de un minuto.
+- Paneles de colas RabbitMQ vacios pese a target rabbitmq UP: en RabbitMQ 3.13
+  la ruta por defecto /metrics devuelve totales globales del broker sin la
+  etiqueta queue. El job rabbitmq en `prototype/observability/prometheus/prometheus.yml`
+  debe consultar /metrics/per-object para obtener el desglose por cola.
