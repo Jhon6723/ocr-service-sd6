@@ -19,6 +19,8 @@ npm install
 
 El archivo `docker-compose.yml` raíz orquesta PostgreSQL, RabbitMQ, Keycloak, el almacenamiento S3-compatible, la ACL, Paperless-ngx, Kong, la API OCR, el relay del outbox, el Worker y —de forma opcional bajo el perfil search-ui— la mini UI de búsqueda (ADR-0017). Las variables de desarrollo están documentadas en [`.env.example`](.env.example); cópielo a `.env` antes de ajustar valores:
 
+Para logs, métricas y trazas del workspace, consulte el [stack de observabilidad](prototype/observability/README.md).
+
 ```bash
 cp .env.example .env
 ```

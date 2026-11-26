@@ -1,0 +1,4 @@
+# Ignora los volcados de auditoria; solo se versionan este archivo y el README.
+*
+!.gitignore
+!README.md

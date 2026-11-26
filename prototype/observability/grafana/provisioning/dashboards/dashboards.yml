@@ -1,0 +1,21 @@
+# Aprovisionamiento declarativo de dashboards.
+#
+# El dashboard vive en el repositorio, en grafana/dashboards, y se monta en
+# /var/lib/grafana/dashboards en solo lectura desde docker-compose.yml.
+# allowUiUpdates queda en false a proposito: la fuente de verdad es el JSON
+# versionado y cualquier cambio hecho en la interfaz se perderia en el
+# siguiente arranque. disableDeletion evita borrar el dashboard por error
+# desde la interfaz.
+apiVersion: 1
+
+providers:
+  - name: OCR y Search
+    orgId: 1
+    folder: OCR y Search
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: false

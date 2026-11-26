@@ -1,7 +1,7 @@
 # Stack de observabilidad del Laboratorio E.9 (issue #61).
 # Cubre logs (Loki + Promtail), metricas (Prometheus + cAdvisor + Node
-# Exporter) y trazas (Tempo), con Grafana aprovisionado de forma declarativa.
-# Los dashboards quedan para el prompt 3.
+# Exporter) y trazas (Tempo), con Grafana aprovisionado de forma declarativa:
+# datasources y dashboard OCR y Search se cargan desde el repositorio.
 #
 # El proyecto usa un nombre propio para no chocar con el proyecto Compose del
 # stack principal (ocr-service).
@@ -199,6 +199,9 @@ services:
       - "127.0.0.1:${GRAFANA_PORT:-3030}:3000"
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      # El provider de dashboards lee esta ruta. En solo lectura para que la
+      # fuente de verdad siga siendo el JSON versionado del repositorio.
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana_data:/var/lib/grafana
     # La imagen trae /usr/bin/wget y /usr/bin/curl.
     healthcheck:
