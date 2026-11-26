@@ -260,6 +260,8 @@ llegue a Loki.
   y search-service#8. El panel de RabbitMQ solo tiene datos con el stack
   principal corriendo.
 - El stack escucha solo en 127.0.0.1. El acceso remoto requiere tunel SSH.
+- Socket de Docker: Promtail monta /var/run/docker.sock en solo lectura para el descubrimiento de contenedores. Aun en solo lectura, da acceso a la API del daemon y permite inspeccionar todos los contenedores del host. En la VM de Azure (ADR-0018) el stack comparte host con el resto de los servicios, por lo que este riesgo se acepta de forma explicita para el prototipo. La alternativa de endurecimiento es colocar un proxy de socket (por ejemplo tecnativa/docker-socket-proxy) que exponga solo los endpoints de lectura necesarios.
+- Healthcheck de Loki: la imagen 3.x es distroless y no trae sh, curl ni wget, por lo que el healthcheck solo comprueba que el binario arranca (loki -version), no que acepte escrituras. Promtail puede quedar healthy mientras Loki aun no esta listo; Promtail reintenta el envio, asi que el efecto es marginal. Una sonda real contra /ready requeriria un sidecar o una prueba externa.
 
 ## Troubleshooting
 

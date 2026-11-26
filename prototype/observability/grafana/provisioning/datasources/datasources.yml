@@ -1,5 +1,5 @@
 # Aprovisionamiento declarativo de los tres datasources del stack.
-# Los uid son fijos y estables porque el dashboard del prompt 3 los referencia.
+# Los uid son fijos y estables porque el dashboard ocr-search-overview los referencia.
 # Ningun datasource lleva secretos: todos hablan por HTTP dentro de
 # capstone-network.
 apiVersion: 1
