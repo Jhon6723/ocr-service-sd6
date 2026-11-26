@@ -442,7 +442,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (queue) (rabbitmq_queue_messages_ready{queue=~\"ocr.jobs.queue|ocr.jobs.retry.queue|ocr.jobs.dlq\"})",
+          "expr": "sum by (queue) (rabbitmq_queue_messages_ready{queue=~\"ocr\\\\.jobs\\\\..*|search\\\\.indexing.*\"})",
           "legendFormat": "{{queue}} listos",
           "range": true,
           "refId": "A"
@@ -453,7 +453,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum by (queue) (rabbitmq_queue_messages_unacked{queue=~\"ocr.jobs.queue|ocr.jobs.retry.queue|ocr.jobs.dlq\"})",
+          "expr": "sum by (queue) (rabbitmq_queue_messages_unacked{queue=~\"ocr\\\\.jobs\\\\..*|search\\\\.indexing.*\"})",
           "legendFormat": "{{queue}} sin confirmar",
           "range": true,
           "refId": "B"
@@ -467,7 +467,7 @@
         "type": "prometheus",
         "uid": "prometheus"
       },
-      "description": "Mensajes listos en la dead letter queue. El umbral es rojo en cuanto supera 0, porque cualquier mensaje en la DLQ requiere revision. Sin el stack principal de RabbitMQ el panel muestra No data.",
+      "description": "Mensajes listos en las dead letter queues de OCR y Search. El umbral es rojo en cuanto supera 0, porque cualquier mensaje en una DLQ requiere revision. Sin el stack principal de RabbitMQ el panel muestra No data.",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -519,13 +519,13 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "sum(rabbitmq_queue_messages_ready{queue=\"ocr.jobs.dlq\"})",
-          "legendFormat": "ocr.jobs.dlq",
+          "expr": "sum by (queue) (rabbitmq_queue_messages_ready{queue=~\"ocr.jobs.dlq|search.indexing.dlq\"})",
+          "legendFormat": "{{queue}}",
           "range": true,
           "refId": "A"
         }
       ],
-      "title": "DLQ ocr.jobs.dlq",
+      "title": "Mensajes en DLQ",
       "type": "stat"
     },
     {
