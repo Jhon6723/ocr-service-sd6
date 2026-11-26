@@ -1,0 +1,577 @@
+# docker-compose.prod.yml — despliegue integrado en la VM de Azure (ADR-0018).
+#
+# Diferencias frente a docker-compose.yml (desarrollo):
+#   - Sin secciones build: consume las imagenes verificadas por digest que
+#     publican los pipelines de los cinco repositorios en GitLab Container
+#     Registry. Las referencias llegan por variables (OCR_IMAGE, ACL_IMAGE,
+#     PAPERLESS_IMAGE, SEARCH_IMAGE, SEARCH_UI_IMAGE), todas obligatorias.
+#   - Stack unificado en un solo proyecto: ademas del nucleo de
+#     ocr-service incluye paperless-ocr-events (equivalente a
+#     paperless-legacy/docker-compose.ocr-events.yml) y los servicios del
+#     Microservicio de Busqueda (equivalente a
+#     search-service/docker-compose.capstone.yml), asi la cadena
+#     fallback -> OcrCompleted -> Elasticsearch funciona sin overlays.
+#   - Superficie publica minima: solo Caddy expone 80/443. Kong admin,
+#     MinIO, RabbitMQ management y Elasticsearch quedan atados a
+#     127.0.0.1 para diagnostico por tunel SSH; ninguna base de datos ni
+#     el broker se mapean al host.
+#   - Los secretos son variables obligatorias (sintaxis :?) sin defaults
+#     de desarrollo. PUBLIC_DOMAIN y las URLs derivadas (JWT_ISSUER,
+#     PAPERLESS_URL, SEARCH_UI_KEYCLOAK_URL) las exporta
+#     prototype/ci-cd/deploy.sh desde .env; ese script tambien genera
+#     keycloak/realm-export.prod.json y gateway/kong.prod.yml.
+#
+# Uso: prototype/ci-cd/deploy.sh   (no invocar docker compose a mano)
+
+services:
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?defina PUBLIC_DOMAIN en .env}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./gateway/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      kong:
+        condition: service_started
+      keycloak:
+        condition: service_started
+    networks:
+      - capstone
+
+  postgres:
+    image: postgres:16.10-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${OCR_DB_NAME:-ocr}
+      POSTGRES_USER: ${OCR_DB_USER:-ocr}
+      POSTGRES_PASSWORD: ${OCR_DB_PASSWORD:?defina OCR_DB_PASSWORD en .env}
+    volumes:
+      - ocr_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${OCR_DB_USER:-ocr} -d ${OCR_DB_NAME:-ocr}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - capstone
+
+  rabbitmq:
+    image: rabbitmq:3.13.7-management-alpine
+    container_name: ocr-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_DEFAULT_USER:-ocr}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_DEFAULT_PASS:?defina RABBITMQ_DEFAULT_PASS en .env}
+    ports:
+      # Consola de gestion solo para tunel SSH (inspeccion de colas/DLQ).
+      - "127.0.0.1:${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - capstone
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    restart: unless-stopped
+    command:
+      - start-dev
+      - --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?defina KEYCLOAK_ADMIN_PASSWORD en .env}
+      KC_HEALTH_ENABLED: "true"
+      # Hostname publico HTTPS bajo /auth: Caddy envia /auth* intacto y
+      # el issuer de los tokens queda https://<dominio>/auth/realms/paperless-ocr.
+      KC_HOSTNAME: ${KEYCLOAK_HOSTNAME:?deploy.sh lo deriva de PUBLIC_DOMAIN}
+      KC_HTTP_RELATIVE_PATH: /auth
+      KC_PROXY_HEADERS: xforwarded
+    volumes:
+      - keycloak_data:/opt/keycloak/data
+      # Generado por deploy.sh a partir de keycloak/realm-export.json con
+      # las redirect URIs HTTPS del dominio del cliente search-ui.
+      - ./keycloak/realm-export.prod.json:/opt/keycloak/data/import/realm-export.json:ro
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks:
+      - capstone
+
+  ocr-migrate:
+    image: ${OCR_IMAGE:?defina OCR_IMAGE en .env (tag o digest del Registry)}
+    command: ["npm", "run", "migration:run:prod"]
+    environment:
+      DATABASE_URL: postgres://${OCR_DB_USER:-ocr}:${OCR_DB_PASSWORD}@postgres:5432/${OCR_DB_NAME:-ocr}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    healthcheck:
+      disable: true
+    networks:
+      - capstone
+
+  ocr-api:
+    image: ${OCR_IMAGE}
+    command: ["node", "dist/main.js"]
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      DATABASE_URL: postgres://${OCR_DB_USER:-ocr}:${OCR_DB_PASSWORD}@postgres:5432/${OCR_DB_NAME:-ocr}
+      OCR_JWT_ISSUER: ${JWT_ISSUER:?deploy.sh lo deriva de PUBLIC_DOMAIN}
+      OCR_JWT_AUDIENCE: ${OCR_JWT_AUDIENCE:-ocr-api}
+      OCR_JWT_JWKS_URL: http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/certs
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: ${S3_BUCKET:-ocr-artifacts}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?defina S3_ACCESS_KEY en .env}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?defina S3_SECRET_KEY en .env}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_FORCE_PATH_STYLE: "true"
+    depends_on:
+      ocr-migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "healthcheck-api.cjs"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - capstone
+
+  ocr-relay:
+    image: ${OCR_IMAGE}
+    command: ["node", "dist/relay/main.js"]
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://${OCR_DB_USER:-ocr}:${OCR_DB_PASSWORD}@postgres:5432/${OCR_DB_NAME:-ocr}
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-ocr}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+      RABBITMQ_CONNECT_MAX_ATTEMPTS: ${RABBITMQ_CONNECT_MAX_ATTEMPTS:-10}
+      RABBITMQ_CONNECT_INITIAL_DELAY_MS: ${RABBITMQ_CONNECT_INITIAL_DELAY_MS:-500}
+      RABBITMQ_CONNECT_MAX_DELAY_MS: ${RABBITMQ_CONNECT_MAX_DELAY_MS:-5000}
+      OUTBOX_RELAY_POLL_INTERVAL_MS: ${OUTBOX_RELAY_POLL_INTERVAL_MS:-1000}
+      OUTBOX_RELAY_BATCH_SIZE: ${OUTBOX_RELAY_BATCH_SIZE:-10}
+      OUTBOX_RELAY_MAX_ATTEMPTS: ${OUTBOX_RELAY_MAX_ATTEMPTS:-5}
+      RABBITMQ_PUBLISH_TIMEOUT_MS: ${RABBITMQ_PUBLISH_TIMEOUT_MS:-5000}
+    depends_on:
+      ocr-migrate:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "healthcheck-dependencies.cjs"]
+      interval: 10s
+      timeout: 8s
+      retries: 10
+      start_period: 20s
+    networks:
+      - capstone
+
+  ocr-worker:
+    image: ${OCR_IMAGE}
+    command: ["node", "dist/worker/main.js"]
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://${OCR_DB_USER:-ocr}:${OCR_DB_PASSWORD}@postgres:5432/${OCR_DB_NAME:-ocr}
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-ocr}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+      RABBITMQ_CONNECT_MAX_ATTEMPTS: ${RABBITMQ_CONNECT_MAX_ATTEMPTS:-10}
+      RABBITMQ_CONNECT_INITIAL_DELAY_MS: ${RABBITMQ_CONNECT_INITIAL_DELAY_MS:-500}
+      RABBITMQ_CONNECT_MAX_DELAY_MS: ${RABBITMQ_CONNECT_MAX_DELAY_MS:-5000}
+      OCR_ENGINE: scribe
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: ${S3_BUCKET:-ocr-artifacts}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_FORCE_PATH_STYLE: "true"
+    depends_on:
+      ocr-migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "healthcheck-dependencies.cjs"]
+      interval: 10s
+      timeout: 8s
+      retries: 10
+      start_period: 20s
+    # Limites modestos para convivencia en una sola VM (compose v2 los
+    # aplica fuera de swarm); prefetch AMQP ya va fijado a 1 en el codigo.
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+    networks:
+      - capstone
+
+  acl:
+    image: ${ACL_IMAGE:?defina ACL_IMAGE en .env}
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      OCR_API_URL: http://ocr-api:3001
+      ACL_TIMEOUT_MS: ${ACL_TIMEOUT_MS:-120000}
+      ACL_POLL_INTERVAL_MS: ${ACL_POLL_INTERVAL_MS:-2000}
+      OCR_MAX_FILE_BYTES: ${OCR_MAX_FILE_BYTES:-20971520}
+      ACL_JWT_ISSUER: ${JWT_ISSUER}
+      ACL_JWT_AUDIENCE: ${ACL_JWT_AUDIENCE:-acl-api}
+      ACL_JWT_JWKS_URL: http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/certs
+      OCR_OAUTH_TOKEN_URL: http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/token
+      OCR_OAUTH_CLIENT_ID: ${OCR_OAUTH_CLIENT_ID:-acl-service}
+      OCR_OAUTH_CLIENT_SECRET: ${OCR_OAUTH_CLIENT_SECRET:?defina OCR_OAUTH_CLIENT_SECRET en .env}
+      OCR_OAUTH_SCOPE: ${OCR_OAUTH_SCOPE:-ocr}
+      OCR_OAUTH_REFRESH_MARGIN_MS: ${OCR_OAUTH_REFRESH_MARGIN_MS:-15000}
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: ${S3_BUCKET:-ocr-artifacts}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_FORCE_PATH_STYLE: "true"
+    depends_on:
+      ocr-api:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "node", "healthcheck.cjs"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    networks:
+      - capstone
+
+  paperless-db:
+    image: postgres:16.10-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: paperless
+      POSTGRES_USER: paperless
+      POSTGRES_PASSWORD: ${PAPERLESS_DB_PASSWORD:?defina PAPERLESS_DB_PASSWORD en .env}
+    volumes:
+      - paperless_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paperless -d paperless"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - capstone
+
+  paperless-broker:
+    image: valkey/valkey:9.0.0-alpine
+    restart: unless-stopped
+    volumes:
+      - paperless_redisdata:/data
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - capstone
+
+  paperless-webserver:
+    image: ${PAPERLESS_IMAGE:?defina PAPERLESS_IMAGE en .env}
+    restart: unless-stopped
+    depends_on:
+      paperless-db:
+        condition: service_healthy
+      paperless-broker:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      acl:
+        condition: service_healthy
+    environment:
+      PAPERLESS_REDIS: redis://paperless-broker:6379
+      PAPERLESS_DBHOST: paperless-db
+      PAPERLESS_DBPORT: "5432"
+      PAPERLESS_DBNAME: paperless
+      PAPERLESS_DBUSER: paperless
+      PAPERLESS_DBPASS: ${PAPERLESS_DB_PASSWORD}
+      PAPERLESS_SECRET_KEY: ${PAPERLESS_SECRET_KEY:?defina PAPERLESS_SECRET_KEY en .env}
+      PAPERLESS_TIME_ZONE: ${PAPERLESS_TIME_ZONE:-America/Bogota}
+      PAPERLESS_ADMIN_USER: ${PAPERLESS_ADMIN_USER:-admin}
+      PAPERLESS_ADMIN_PASSWORD: ${PAPERLESS_ADMIN_PASSWORD:?defina PAPERLESS_ADMIN_PASSWORD en .env}
+      # Origen publico HTTPS via Caddy -> Kong; sin el, Django rechaza la
+      # SPA por CSRF. deploy.sh deriva ambos valores de PUBLIC_DOMAIN.
+      PAPERLESS_URL: ${PAPERLESS_URL:?deploy.sh lo deriva de PUBLIC_DOMAIN}
+      PAPERLESS_CSRF_TRUSTED_ORIGINS: ${PAPERLESS_CSRF_TRUSTED_ORIGINS:-${PAPERLESS_URL}}
+      PAPERLESS_REMOTE_OCR_MODE: always
+      PAPERLESS_CONSUMER_POLLING: "5"
+      PAPERLESS_ACL_URL: http://acl:3000
+      PAPERLESS_ACL_SCORE: ${PAPERLESS_ACL_SCORE:-20}
+      PAPERLESS_ACL_TIMEOUT: ${PAPERLESS_ACL_TIMEOUT:-150}
+      PAPERLESS_ACL_OAUTH_TOKEN_URL: http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/token
+      PAPERLESS_ACL_OAUTH_CLIENT_ID: ${PAPERLESS_ACL_OAUTH_CLIENT_ID:-paperless-plugin}
+      PAPERLESS_ACL_OAUTH_CLIENT_SECRET: ${PAPERLESS_ACL_OAUTH_CLIENT_SECRET:?defina PAPERLESS_ACL_OAUTH_CLIENT_SECRET en .env}
+      PAPERLESS_ACL_OAUTH_SCOPE: ${PAPERLESS_ACL_OAUTH_SCOPE:-acl}
+      PAPERLESS_ACL_OAUTH_REFRESH_MARGIN_S: ${PAPERLESS_ACL_OAUTH_REFRESH_MARGIN_S:-15}
+      # Outbox de eventos de compatibilidad (equivalente al overlay
+      # paperless-legacy/docker-compose.ocr-events.yml).
+      PAPERLESS_OCR_EVENT_OUTBOX_DIR: /usr/src/paperless/data/ocr-event-outbox
+    volumes:
+      - paperless_data:/usr/src/paperless/data
+      - paperless_media:/usr/src/paperless/media
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=5)\"",
+        ]
+      interval: 10s
+      timeout: 8s
+      retries: 30
+      start_period: 60s
+    networks:
+      - capstone
+
+  # Publicador de OcrCompleted para el camino legacy (fallback nativo):
+  # vigila el outbox de archivos del webserver y publica a ocr.events.
+  paperless-ocr-events:
+    image: ${PAPERLESS_IMAGE}
+    entrypoint: ["python3", "-m", "paperless_acl_parser.events"]
+    command: []
+    user: "${USERMAP_UID:-1000}:${USERMAP_GID:-1000}"
+    restart: unless-stopped
+    depends_on:
+      paperless-webserver:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      PAPERLESS_AMQP_URL: ${PAPERLESS_AMQP_URL:-amqp://${RABBITMQ_DEFAULT_USER:-ocr}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672}
+      PAPERLESS_OCR_EVENT_OUTBOX_DIR: /usr/src/paperless/data/ocr-event-outbox
+    volumes:
+      - paperless_data:/usr/src/paperless/data
+    networks:
+      - capstone
+
+  kong:
+    image: kong:3.9.4
+    restart: unless-stopped
+    environment:
+      KONG_DATABASE: "off"
+      # gateway/kong.prod.yml lo genera deploy.sh desde gateway/kong.yml
+      # con los origenes CORS restringidos al dominio publico.
+      KONG_DECLARATIVE_CONFIG: /etc/kong/declarative/kong.prod.yml
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_ADMIN_LISTEN: 0.0.0.0:8001
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+      KONG_LOG_LEVEL: ${KONG_LOG_LEVEL:-notice}
+      KONG_ANONYMOUS_REPORTS: "off"
+    ports:
+      # El proxy no se expone al host: Caddy es el unico borde.
+      - "127.0.0.1:${KONG_ADMIN_PORT:-8003}:8001"
+    volumes:
+      - ./gateway/kong.prod.yml:/etc/kong/declarative/kong.prod.yml:ro
+    depends_on:
+      paperless-webserver:
+        condition: service_healthy
+      search-api:
+        # El healthcheck activo del upstream en kong.yml ya marca la
+        # API UNHEALTHY hasta que Elasticsearch responda.
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - capstone
+
+  minio:
+    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z
+    container_name: ocr-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
+      MC_HOST_local: http://${S3_ACCESS_KEY}:${S3_SECRET_KEY}@localhost:9000
+    ports:
+      # API S3 y consola solo por tunel SSH.
+      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "mc ready local"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    networks:
+      - capstone
+
+  minio-init:
+    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z
+    container_name: ocr-minio-init
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      [
+        "mc alias set local http://minio:9000 \"$$MINIO_ROOT_USER\" \"$$MINIO_ROOT_PASSWORD\" && mc mb --ignore-existing \"local/$$S3_BUCKET\"",
+      ]
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY}
+      S3_BUCKET: ${S3_BUCKET:-ocr-artifacts}
+    restart: "no"
+    networks:
+      - capstone
+
+  # --- Microservicio de Busqueda (integrado; equivale al overlay
+  # docker-compose.capstone.yml de search-service sobre este stack) ---
+  elasticsearch:
+    image: elasticsearch:8.15.0
+    container_name: sd6-search-es
+    restart: unless-stopped
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - xpack.security.http.ssl.enabled=false
+      - cluster.routing.allocation.disk.threshold_enabled=false
+      - "ES_JAVA_OPTS=${ES_JAVA_OPTS:--Xms1g -Xmx1g}"
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    ports:
+      # Diagnostico por tunel SSH; el NSG nunca lo ve.
+      - "127.0.0.1:${ELASTICSEARCH_PORT:-9200}:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsSL http://localhost:9200/_cluster/health | grep -q '\"status\":\"\\(green\\|yellow\\)\"'"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+    networks:
+      - capstone
+
+  search-api:
+    image: ${SEARCH_IMAGE:?defina SEARCH_IMAGE en .env}
+    container_name: sd6-search-api
+    restart: unless-stopped
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    environment:
+      PORT: "3000"
+      SERVICE_NAME: search-service
+      ELASTICSEARCH_NODE: http://elasticsearch:9200
+      SEARCH_INDEX_NAME: ${SEARCH_INDEX_NAME:-paperless_documents_v2}
+      SEARCH_DEFAULT_VISIBILITY: ${SEARCH_DEFAULT_VISIBILITY:-restricted}
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-search-api}
+      JWKS_URI: http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/certs
+      SEARCH_SEMANTIC_ENABLED: ${SEARCH_SEMANTIC_ENABLED:-true}
+      SEARCH_EMBEDDING_CACHE_DIR: /home/node/.cache/huggingface
+    volumes:
+      - hf-cache:/home/node/.cache/huggingface
+    networks:
+      capstone:
+        # Kong resuelve el upstream por el nombre de servicio.
+        aliases:
+          - search-api
+
+  search-indexer:
+    image: ${SEARCH_IMAGE}
+    container_name: sd6-search-indexer
+    command: ["node", "dist/indexer/main.js"]
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    environment:
+      SERVICE_NAME: search-indexer
+      ELASTICSEARCH_NODE: http://elasticsearch:9200
+      SEARCH_INDEX_NAME: ${SEARCH_INDEX_NAME:-paperless_documents_v2}
+      RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-ocr}:${RABBITMQ_DEFAULT_PASS}@rabbitmq:5672
+      SEARCH_INDEXING_MAX_ATTEMPTS: "4"
+      JWT_ISSUER: ${JWT_ISSUER}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-search-api}
+      JWKS_URI: http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/certs
+      SEARCH_SEMANTIC_ENABLED: ${SEARCH_SEMANTIC_ENABLED:-true}
+      SEARCH_EMBEDDING_CACHE_DIR: /home/node/.cache/huggingface
+    volumes:
+      - hf-cache:/home/node/.cache/huggingface
+    networks:
+      - capstone
+
+  # Mini UI de busqueda (ADR-0017): en produccion siempre va presente
+  # porque es la demostracion de OIDC PKCE sobre HTTPS.
+  search-ui:
+    image: ${SEARCH_UI_IMAGE:?defina SEARCH_UI_IMAGE en .env}
+    restart: unless-stopped
+    environment:
+      SEARCH_UI_KEYCLOAK_URL: ${SEARCH_UI_KEYCLOAK_URL:?deploy.sh lo deriva de PUBLIC_DOMAIN}
+      SEARCH_UI_ALLOW_MANUAL_TOKEN: "false"
+    networks:
+      - capstone
+
+volumes:
+  ocr_postgres_data:
+  rabbitmq_data:
+  keycloak_data:
+  paperless_data:
+  paperless_media:
+  paperless_pgdata:
+  paperless_redisdata:
+  minio_data:
+  es-data:
+  hf-cache:
+  caddy_data:
+  caddy_config:
+
+networks:
+  capstone:
+    driver: bridge

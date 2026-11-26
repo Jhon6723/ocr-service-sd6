@@ -1,0 +1,113 @@
+@startuml
+title Despliegue en VM de Azure (ADR-0018)\nBorde TLS con Caddy + API Gateway Kong
+
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName sans-serif
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam roundCorner 8
+skinparam ArrowColor #334155
+skinparam ArrowThickness 1.5
+skinparam note {
+  BorderColor #94A3B8
+  BackgroundColor #FEFCE8
+  FontColor #0F172A
+}
+<style>
+node {
+  .edge {
+    BackgroundColor #BBF7D0
+    BorderColor #334155
+  }
+  .gateway {
+    BackgroundColor #DBEAFE
+    BorderColor #334155
+  }
+  .service {
+    BackgroundColor #EFF6FF
+    BorderColor #94A3B8
+  }
+  .infra {
+    BackgroundColor #F1F5F9
+    BorderColor #94A3B8
+  }
+}
+database {
+  .infra {
+    BackgroundColor #F1F5F9
+    BorderColor #94A3B8
+  }
+}
+cloud {
+  .infra {
+    BackgroundColor #F1F5F9
+    BorderColor #94A3B8
+  }
+}
+</style>
+
+actor "Usuario / Navegador" as usuario
+cloud "Let's Encrypt\n(ACME CA)" as letsencrypt
+
+node "Azure Cloud" as azure {
+  cloud "Azure DNS\n<PUBLIC_DOMAIN>\n(cloudapp.azure.com)" as dns
+
+  node "NSG (firewall)\nsolo 22 / 80 / 443" as nsg <<infra>>
+
+  node "VM Ubuntu 24.04\ndocker compose -f docker-compose.prod.yml" as vm {
+
+    node "Caddy :80/:443\nedge TLS" as caddy <<edge>> {
+      component "handle /auth*" as r_auth
+      component "handle (resto)" as r_resto
+    }
+
+    node "Kong :8000\nAPI gateway\n(kong.prod.yml)" as kong <<gateway>> {
+      component "plugins:\nCORS, correlation-id,\nrate-limit, size-limit" as plugins
+    }
+
+    node "Keycloak :8080\nKC_HTTP_RELATIVE_PATH=/auth" as keycloak <<service>>
+    node "paperless-webserver" as paperless <<service>>
+    node "search-api :3000" as searchapi <<service>>
+    node "search-ui :3000" as searchui <<service>>
+
+    database "postgres / rabbitmq /\nvalkey / minio / elasticsearch" as internos <<infra>>
+  }
+}
+
+note right of caddy
+  Unico componente que publica
+  puertos en el host (80, 443, 443/udp).
+  Certificado automatico:
+  caddy_data guarda y renueva.
+end note
+
+note right of kong
+  Ningun puerto publicado al host.
+  Solo alcanzable via Caddy.
+  Admin API: 127.0.0.1:8003 (tunel SSH).
+end note
+
+note bottom of keycloak
+  El prefijo /auth NO se recorta:
+  issuer = https://<PUBLIC_DOMAIN>/auth/realms/paperless-ocr
+  (coincide con realm-export.prod.json).
+end note
+
+usuario --> dns : 1. resuelve dominio
+dns --> nsg : 2. IP publica VM
+nsg --> caddy : 3. TCP 443
+letsencrypt ..> caddy : challenge HTTP :80\nemision / renovacion de cert
+caddy --> usuario : candado HTTPS valido
+
+r_auth --> keycloak : /auth/... (sin strip)
+r_resto --> kong : todo lo demas (HTTP interno)
+
+plugins --> searchapi : /v1/search, /v1/suggest
+plugins --> searchui : /search-ui
+plugins --> paperless : / (catch-all)
+
+paperless --> internos : broker, db, media
+searchapi --> internos : elasticsearch
+keycloak --> internos : keycloak_data
+
+@enduml

@@ -1,0 +1,46 @@
+# Borde TLS del despliegue en la VM de Azure (ADR-0018).
+#
+# Caddy obtiene y renueva automaticamente el certificado de Let's Encrypt
+# para el dominio publico (subdominio cloudapp.azure.com de la IP estatica
+# de la VM) y enruta:
+#
+#   https://<PUBLIC_DOMAIN>/auth/...  -> Keycloak (KC_HTTP_RELATIVE_PATH=/auth)
+#   https://<PUBLIC_DOMAIN>/...       -> Kong Gateway (proxy:8000)
+#
+# PUBLIC_DOMAIN se inyecta por entorno desde el .env de la VM. Con un
+# dominio local (localhost, *.local) Caddy emite certificados de su CA
+# interna en lugar de llamar a Let's Encrypt, lo que permite ensayar el
+# mismo archivo fuera de Azure.
+
+{
+	# La API de administracion nunca sale de la propia VM (tunel SSH).
+	admin 127.0.0.1:2019
+	# Logs JSON en stdout: los recolecta el agente de logs de
+	# prototype/observability/ igual que el resto de contenedores.
+	log {
+		output stdout
+		format json
+	}
+	# Si el equipo quiere avisos de expiracion de Let's Encrypt puede
+	# añadir aqui la directiva: email <correo>
+}
+
+{$PUBLIC_DOMAIN} {
+	log {
+		output stdout
+		format json
+	}
+
+	# Keycloak escucha bajo /auth (KC_HTTP_RELATIVE_PATH=/auth); el
+	# prefijo NO se recorta porque el issuer publico debe ser
+	# https://<PUBLIC_DOMAIN>/auth/realms/paperless-ocr.
+	handle /auth* {
+		reverse_proxy keycloak:8080
+	}
+
+	# Todo lo demas (SPA Paperless, /search-ui, /v1/search, /v1/suggest)
+	# entra por el punto unico de Kong declarado en gateway/kong.yml.
+	handle {
+		reverse_proxy kong:8000
+	}
+}
