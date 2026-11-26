@@ -17,7 +17,7 @@ aprovisionamiento declarativo.
 | prometheus | prom/prometheus:v3.6.0 | 9090 | si, 127.0.0.1:9090 |
 | tempo | grafana/tempo:2.9.1 | 3200, 4317, 4318 | no |
 | grafana | grafana/grafana:12.4.0 | 3000 | si, 127.0.0.1:3030 |
-| cadvisor | gcr.io/cadvisor/cadvisor:v0.52.1 | 8080 | no |
+| cadvisor | gcr.io/cadvisor/cadvisor:v0.55.1 | 8080 | no |
 | node-exporter | prom/node-exporter:v1.10.0 | 9100 | no |
 
 El contenedor permissions-init ajusta una vez la propiedad de los volumenes
@@ -305,3 +305,10 @@ llegue a Loki.
 - Logs vacios: Promtail solo lee contenedores de capstone-network y descarta
   los que empiezan por observability-. Verifique que el contenedor de la
   aplicacion este en esa red.
+- Paneles de CPU y memoria vacios pese a target cadvisor UP: revise el image
+  store del Docker del host con docker info. Con el store de containerd
+  (driver-type io.containerd.snapshotter.v1, default en Docker Engine
+  reciente), cAdvisor v0.52.x no resuelve la capa de escritura de los
+  contenedores y solo exporta el cgroup raiz, sin labels de compose. Se
+  resolvio subiendo a v0.55.1, que soporta ese store. La version minima
+  requerida es v0.53 o superior.

@@ -216,7 +216,7 @@ services:
       - capstone
 
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.52.1
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
     container_name: observability-cadvisor
     restart: unless-stopped
     # Sin privileged: se montan en solo lectura las rutas recomendadas por la
