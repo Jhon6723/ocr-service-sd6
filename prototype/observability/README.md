@@ -17,7 +17,7 @@ aprovisionamiento declarativo.
 | prometheus | prom/prometheus:v3.6.0 | 9090 | si, 127.0.0.1:9090 |
 | tempo | grafana/tempo:2.9.1 | 3200, 4317, 4318 | no |
 | grafana | grafana/grafana:12.4.0 | 3000 | si, 127.0.0.1:3030 |
-| cadvisor | gcr.io/cadvisor/cadvisor:v0.52.1 | 8080 | no |
+| cadvisor | gcr.io/cadvisor/cadvisor:v0.55.1 | 8080 | no |
 | node-exporter | prom/node-exporter:v1.10.0 | 9100 | no |
 
 El contenedor permissions-init ajusta una vez la propiedad de los volumenes
@@ -32,7 +32,9 @@ contenedores de capstone-network (logs json-file)
     Promtail  --->  Loki  <---  Grafana Explore y paneles de logs
                        ^
                        |
-aplicaciones (ocr-api, acl, search) ---> /metrics ---> Prometheus ---> Grafana
+aplicaciones (ocr-api, acl, search) ---------> /metrics --------------> Prometheus ---> Grafana
+infraestructura (cadvisor, node-exporter) ---> /metrics -------------->     ^
+RabbitMQ (plugin 15692) ---------------------> /metrics/per-object --->     |
         |
         +------ OTLP 4317/4318 ------> Tempo ---> Grafana (trazas)
 ```
@@ -125,8 +127,8 @@ y monta esa carpeta en solo lectura.
 
 El dashboard se actualiza cada 10 segundos y abre con un rango de los ultimos
 30 minutos. Incluye una variable multi de servicio con los valores ocr-api,
-acl y search (mas la opcion All) y dos variables de texto para correlation_id
-y job_id.
+ocr-relay, ocr-worker, acl, acl-service, search, search-api y search-indexer.*
+(mas la opcion All) y dos variables de texto para correlation_id y job_id.
 
 La edicion desde la interfaz queda deshabilitada (editable false en el JSON y
 allowUiUpdates false en el provider). La fuente de verdad es el JSON versionado:
@@ -142,7 +144,7 @@ En Grafana, abra Explore y seleccione el datasource Loki. Ejemplos de LogQL:
 ```
 
 ```logql
-{service=~"ocr-api|acl|search"} |= "error"
+{service=~"ocr-api|acl-service|search-api|search-indexer.*"} |= "error"
 ```
 
 ```logql
@@ -190,6 +192,33 @@ Los paneles de latencia calculan p50, p95 y p99 con histogram_quantile sobre
 el bucket correspondiente. Los paneles de recursos usan cAdvisor y filtran por
 la etiqueta container_label_com_docker_compose_service, que es la que expone
 este entorno para los servicios ocr-api, ocr-worker, ocr-relay, acl y search.
+
+### Convencion del label service en los tres dominios
+
+La variable service del dashboard filtra tres dominios que hoy usan nombres
+distintos para el mismo servicio; las opciones de la variable cubren ambos
+conjuntos a proposito:
+
+| Servicio | Label en logs (Loki) | Label en cAdvisor (compose) | Convencion metricas (#62, #8) |
+| --- | --- | --- | --- |
+| API OCR | ocr-api | ocr-api | ocr-api |
+| Relay outbox | ocr-relay | ocr-relay | ocr-relay |
+| Worker | ocr-worker | ocr-worker | ocr-worker |
+| ACL | acl-service | acl | acl |
+| API Busqueda | search-api | search-api | search |
+| Indexer | search-indexer, search-indexer-amqp, search-indexer-consumer | search-indexer | search |
+
+Los filtros usan regex ancladas (service=~"valor" exige coincidencia total,
+no substring): por eso acl no coincide con acl-service en Loki y
+search-indexer no coincide con search-indexer-consumer. La opcion
+search-indexer.* de la variable cubre las tres variantes del indexer.
+
+Regla para ocr-service#62 y search-service#8: al instrumentar, emitir el
+label service con el MISMO nombre que el campo service del JsonLogger de cada
+servicio (ocr-api, ocr-relay, ocr-worker, acl-service, search-api,
+search-indexer). Si la convencion final difiere de la tabla anterior,
+actualizar la tabla y las opciones de la variable service del dashboard en la
+misma issue; no dejar que converjan por accidente en la revision de #65.
 
 ## Targets de Prometheus
 
@@ -278,3 +307,17 @@ llegue a Loki.
 - Logs vacios: Promtail solo lee contenedores de capstone-network y descarta
   los que empiezan por observability-. Verifique que el contenedor de la
   aplicacion este en esa red.
+- Paneles de CPU y memoria vacios pese a target cadvisor UP: revise el image
+  store del Docker del host con docker info. Con el store de containerd
+  (driver-type io.containerd.snapshotter.v1, default en Docker Engine
+  reciente), cAdvisor v0.52.x no resuelve la capa de escritura de los
+  contenedores y solo exporta el cgroup raiz, sin labels de compose. Se
+  resolvio subiendo a v0.55.1, que soporta ese store. La version minima
+  requerida es v0.53 o superior. Ademas, si el panel de memoria muestra datos
+  pero el de CPU queda vacio, verifique que max_housekeeping_interval de
+  cAdvisor sea menor o igual al scrape_interval de Prometheus (15s), para que
+  existan al menos dos muestras dentro de la ventana de rate de un minuto.
+- Paneles de colas RabbitMQ vacios pese a target rabbitmq UP: en RabbitMQ 3.13
+  la ruta por defecto /metrics devuelve totales globales del broker sin la
+  etiqueta queue. El job rabbitmq en `prototype/observability/prometheus/prometheus.yml`
+  debe consultar /metrics/per-object para obtener el desglose por cola.

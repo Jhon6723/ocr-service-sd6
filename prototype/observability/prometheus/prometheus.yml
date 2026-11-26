@@ -33,8 +33,11 @@ scrape_configs:
   # RabbitMQ expone el plugin rabbitmq_prometheus en 15692. En la imagen
   # rabbitmq:3.13.7-management-alpine ya viene habilitado (verificado con
   # rabbitmq-plugins list -e), por lo que no se toca el stack raiz.
+  # Se consulta /metrics/per-object porque /metrics entrega solo totales
+  # agregados sin etiqueta queue, que el dashboard necesita para filtrar colas.
   # Estara UP solo mientras el stack principal este corriendo.
   - job_name: rabbitmq
+    metrics_path: /metrics/per-object
     static_configs:
       - targets: ["rabbitmq:15692"]
 

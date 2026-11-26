@@ -216,7 +216,7 @@ services:
       - capstone
 
   cadvisor:
-    image: gcr.io/cadvisor/cadvisor:v0.52.1
+    image: gcr.io/cadvisor/cadvisor:v0.55.1
     container_name: observability-cadvisor
     restart: unless-stopped
     # Sin privileged: se montan en solo lectura las rutas recomendadas por la
@@ -233,7 +233,8 @@ services:
       - /dev/kmsg
     command:
       - "--docker_only=true"
-      - "--housekeeping_interval=30s"
+      - "--housekeeping_interval=10s"
+      - "--max_housekeeping_interval=15s"
       - "--store_container_labels=false"
       - "--whitelisted_container_labels=com.docker.compose.service,com.docker.compose.project"
     # La imagen de cAdvisor si trae /usr/bin/wget.
