@@ -53,12 +53,22 @@ scrape_configs:
         labels:
           service: ocr-api
 
+  - job_name: ocr-relay
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["ocr-relay:9464"]
+  
+  - job_name: ocr-worker
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["ocr-worker:9465"]
+
   - job_name: acl
     metrics_path: /metrics
     static_configs:
       - targets: ["acl:3000"]
         labels:
-          service: acl
+          service: acl-service
 
   - job_name: search
     metrics_path: /metrics

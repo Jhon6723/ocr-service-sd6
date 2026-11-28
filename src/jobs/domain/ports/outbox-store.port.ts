@@ -9,11 +9,13 @@ export type PendingOutboxMessage =
       eventType: 'JobQueued';
       payload: JobQueuedMessage;
       attempt: number;
+      traceContext?: Record<string, string>;
     }
   | {
       id: string;
       eventType: 'OcrCompleted';
       payload: OcrCompletedMessage;
+      traceContext?: Record<string, string>;
     };
 
 export interface PublishPendingBatchOptions {

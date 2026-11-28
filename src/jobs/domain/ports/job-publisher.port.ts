@@ -6,10 +6,12 @@ export const JOB_PUBLISHER = Symbol('JOB_PUBLISHER');
 export interface PublishJobQueuedOptions {
   messageId: string;
   attempt: number;
+  traceContext?: Record<string, string>;
 }
 
 export interface PublishOcrCompletedOptions {
   messageId: string;
+  traceContext?: Record<string, string>;
 }
 
 export interface JobPublisher {

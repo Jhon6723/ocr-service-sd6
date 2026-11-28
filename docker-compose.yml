@@ -107,6 +107,7 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     ports:
       - "${OCR_API_PORT:-3001}:3001"
     depends_on:
@@ -172,6 +173,7 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:
       ocr-migrate:
         condition: service_completed_successfully
@@ -215,6 +217,7 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:-minioadmin}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:
       ocr-api:
         condition: service_healthy
@@ -304,6 +307,7 @@ services:
       PAPERLESS_ACL_OAUTH_CLIENT_SECRET: ${PAPERLESS_ACL_OAUTH_CLIENT_SECRET:-paperless-plugin-dev-secret}
       PAPERLESS_ACL_OAUTH_SCOPE: ${PAPERLESS_ACL_OAUTH_SCOPE:-acl}
       PAPERLESS_ACL_OAUTH_REFRESH_MARGIN_S: ${PAPERLESS_ACL_OAUTH_REFRESH_MARGIN_S:-15}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     volumes:
       - paperless_data:/usr/src/paperless/data
       - paperless_media:/usr/src/paperless/media

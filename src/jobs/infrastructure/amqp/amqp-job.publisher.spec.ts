@@ -224,13 +224,16 @@ describe('AmqpJobPublisher', () => {
     await rejection;
   });
 
-  it('publishes OcrCompleted to ocr.events with the v1 envelope', async () => {
+  it('publishes OcrCompleted to ocr.events with the v1 envelope and trace context', async () => {
     const { publisher, channel } = createPublisher();
+    const traceparent = '00-4895c7385b7b144593b1717420f2edb6-2987cfa25889f737-01';
 
     await publisher.publishOcrCompleted(completedMessage, {
       messageId: 'outbox-completed',
+      traceContext: { traceparent },
     });
 
+    expect(channel.publishCalls).toHaveLength(1);
     expect(channel.publishCalls[0]).toMatchObject({
       exchange: AMQP_TOPOLOGY.eventsExchange,
       routingKey: AMQP_TOPOLOGY.completedRoutingKey,
@@ -240,7 +243,10 @@ describe('AmqpJobPublisher', () => {
         messageId: 'outbox-completed',
         correlationId: 'correlation-1',
         type: 'OcrCompleted',
-        headers: { 'x-schema-version': 1 },
+        headers: {
+          'x-schema-version': 1,
+          traceparent,
+        },
       },
     });
   });

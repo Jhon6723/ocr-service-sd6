@@ -1,5 +1,10 @@
 import { LoggerService } from '@nestjs/common';
 import { getLogContext } from './log-context';
+import {
+  context as otelContext,
+  isSpanContextValid,
+  trace as otelTrace,
+} from '@opentelemetry/api';
 
 type JsonLogLevel = 'debug' | 'error' | 'fatal' | 'info' | 'verbose' | 'warn';
 
@@ -9,6 +14,8 @@ interface JsonLogEntry {
   service: string;
   correlation_id: string | null;
   job_id: string | null;
+  trace_id: string | null;
+  span_id: string | null;
   message: unknown;
   context?: string;
   trace?: string;
@@ -59,13 +66,17 @@ export class JsonLogger implements LoggerService {
     const context = strings[strings.length - 1];
     const trace = isError && strings.length > 1 ? strings[0] : undefined;
     const logContext = getLogContext();
-
+   const activeSpan = otelTrace.getSpan(otelContext.active())?.spanContext();
+    const span = activeSpan && isSpanContextValid(activeSpan) ? activeSpan : undefined;
+  
     const entry: JsonLogEntry = {
       timestamp: new Date().toISOString(),
       level,
       service: this.service,
       correlation_id: logContext?.correlationId ?? null,
       job_id: logContext?.jobId ?? null,
+      trace_id: span?.traceId ?? null,
+      span_id: span?.spanId ?? null,
       message: this.serialize(message),
       ...(context ? { context } : {}),
       ...(trace ? { trace } : {}),

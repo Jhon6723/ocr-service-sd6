@@ -14,6 +14,9 @@ export class OutboxMessageEntity {
   @Column({ type: 'jsonb' })
   payload!: Record<string, unknown>;
 
+  @Column({ name: 'trace_context', type: 'jsonb', nullable: true })
+  traceContext!: Record<string, string> | null;
+
   @Column({ type: 'text', default: 'PENDING' })
   status!: string;
 

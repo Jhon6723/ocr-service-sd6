@@ -92,6 +92,7 @@ function toPendingOutboxMessage(
       id: row.id,
       eventType: 'JobQueued',
       payload: row.payload as unknown as JobQueuedMessage,
+      ...(row.traceContext ? { traceContext: row.traceContext } : {}),
       attempt: jobAttempts + 1,
     };
   }

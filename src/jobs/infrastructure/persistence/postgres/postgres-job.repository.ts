@@ -16,6 +16,8 @@ import {
   toOcrJob,
   toOcrJobPersistence,
 } from './mappers/ocr-job.mapper';
+import { apiJobTransitions } from '../../../../shared/observability/api-job-metrics';
+import { context, propagation } from '@opentelemetry/api';
 
 export class PostgresJobRepository implements JobRepository {
   constructor(private readonly dataSource: DataSource) {}
@@ -41,6 +43,11 @@ export class PostgresJobRepository implements JobRepository {
         toOcrJobPersistence(job) as QueryDeepPartialEntity<OcrJobEntity>,
       );
       await this.insertOutbox(manager, job, outbox);
+    });
+
+    apiJobTransitions.inc({
+      transition: 'queued',
+      error_code: 'none',
     });
   }
 
@@ -91,10 +98,21 @@ export class PostgresJobRepository implements JobRepository {
     job: OcrJob,
     outbox: OutboxEvent,
   ): Promise<void> {
+    const traceHeaders: Record<string, string> = {};
+    propagation.inject(context.active(), traceHeaders);
+
     await manager.insert(OutboxMessageEntity, {
       aggregateId: job.id,
       eventType: outbox.eventType,
       payload: outbox.payload,
+      traceContext: traceHeaders.traceparent
+        ? {
+            traceparent: traceHeaders.traceparent,
+            ...(traceHeaders.tracestate
+              ? { tracestate: traceHeaders.tracestate }
+              : {}),
+          }
+        : null,
       status: 'PENDING',
       attempts: 0,
       createdAt: new Date(),

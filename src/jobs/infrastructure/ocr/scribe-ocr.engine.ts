@@ -11,6 +11,8 @@ import type {
   OcrEngineInput,
   OcrEngineResult,
 } from '../../domain/ports/ocr-engine.port';
+import { scribeRecognitionDuration } from '../../../shared/observability/worker-metrics';
+import { SpanStatusCode, trace } from '@opentelemetry/api';
 
 const execFileAsync = promisify(execFile);
 
@@ -155,26 +157,39 @@ export class ScribeOcrEngine implements OcrEngine {
         true,
       );
 
-      try {
-        await execFileAsync(
-          process.execPath,
-          [
-            this.runnerPath,
-            inputPath,
-            metaOutPath,
-            pdfOutPath,
-            mode,
-            langs,
-            String(produceArchive),
-          ],
-          {
-            timeout: this.timeoutMs,
-            maxBuffer: SCRIBE_MAX_BUFFER,
-          },
-        );
-      } catch (error) {
-        throw this.mapError(error);
-      }
+      await trace.getTracer('ocr-worker').startActiveSpan(
+        'Scribe.js recognize',
+        async (span) => {
+          const stopTimer = scribeRecognitionDuration.startTimer();
+
+          try {
+            await execFileAsync(
+              process.execPath,
+              [
+                this.runnerPath,
+                inputPath,
+                metaOutPath,
+                pdfOutPath,
+                mode,
+                langs,
+                String(produceArchive),
+              ],
+              {
+                timeout: this.timeoutMs,
+                maxBuffer: SCRIBE_MAX_BUFFER,
+              },
+            );
+
+            stopTimer({ outcome: 'success' });
+          } catch (error) {
+            stopTimer({ outcome: 'error' });
+            span.setStatus({ code: SpanStatusCode.ERROR });
+            throw this.mapError(error);
+          } finally {
+            span.end();
+          }
+        },
+      );
 
       const metaRaw = await fs.readFile(metaOutPath, 'utf8');
       const meta = JSON.parse(metaRaw) as RunnerMeta;
