@@ -195,7 +195,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.50, sum by (le) (rate(ocr_job_duration_seconds_bucket{service=~\"$service\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.50, sum by (le) (rate(ocr_scribe_recognition_duration_seconds_bucket{service=~\"$service\"}[$__rate_interval])))",
           "legendFormat": "p50",
           "range": true,
           "refId": "A"
@@ -206,7 +206,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(ocr_job_duration_seconds_bucket{service=~\"$service\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(ocr_scribe_recognition_duration_seconds_bucket{service=~\"$service\"}[$__rate_interval])))",
           "legendFormat": "p95",
           "range": true,
           "refId": "B"
@@ -217,13 +217,13 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(ocr_job_duration_seconds_bucket{service=~\"$service\"}[$__rate_interval])))",
+          "expr": "histogram_quantile(0.99, sum by (le) (rate(ocr_scribe_recognition_duration_seconds_bucket{service=~\"$service\"}[$__rate_interval])))",
           "legendFormat": "p99",
           "range": true,
           "refId": "C"
         }
       ],
-      "title": "Duracion de jobs OCR (p50, p95, p99)",
+      "title": "Duración reconocimiento OCR Scribe.js (p50, p95, p99)",
       "type": "timeseries"
     },
     {
@@ -846,7 +846,7 @@
             "uid": "prometheus"
           },
           "editorMode": "code",
-          "expr": "up{job=~\"prometheus|cadvisor|node-exporter|rabbitmq|loki|tempo|grafana|ocr-api|acl|search\"}",
+          "expr": "up{job=~\"prometheus|cadvisor|node-exporter|rabbitmq|loki|tempo|grafana|ocr-api|ocr-relay|ocr-worker|acl|search-api|search-indexer\"}",
           "instant": true,
           "legendFormat": "{{job}}",
           "range": false,
