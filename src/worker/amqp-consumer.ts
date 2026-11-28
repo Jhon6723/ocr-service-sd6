@@ -17,7 +17,7 @@ import { resolveCorrelationId } from '../shared/logging/correlation-id';
 import { runWithLogContext } from '../shared/logging/log-context';
 import { PoisonMessageError } from './poison-message.error';
 import { ocrJobTransitions } from '../shared/observability/worker-metrics';
-import { propagation, ROOT_CONTEXT, SpanKind, trace } from '@opentelemetry/api';
+import { propagation, ROOT_CONTEXT, SpanKind, trace, SpanStatusCode } from '@opentelemetry/api';
 
 type EventSource = {
   on?: (event: string, listener: (...args: unknown[]) => void) => unknown;
@@ -123,6 +123,10 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
       async (span) => {
         try {
           await this.processMessage(msg);
+        } catch (error) {
+          span.recordException(error instanceof Error ? error : String(error));
+          span.setStatus({ code: SpanStatusCode.ERROR });
+          throw error;
         } finally {
           span.end();
         }
@@ -188,6 +192,17 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
             ocrJobTransitions.inc({
               transition: 'succeeded',
               error_code: 'none',
+            });
+          }
+
+          if (
+            result.outcome === 'retry' ||
+            result.outcome === 'failed' ||
+            result.outcome === 'dead_lettered'
+          ) {
+            trace.getActiveSpan()?.setStatus({
+              code: SpanStatusCode.ERROR,
+              message: result.outcome,
             });
           }
 

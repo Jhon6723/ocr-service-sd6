@@ -42,7 +42,7 @@ async function bootstrap(): Promise<void> {
     try {
       await relay.stop();
     } finally {
-      metricsServer.close()
+      metricsServer.close();
       await app.close();
     }
   };

@@ -66,7 +66,7 @@ export class JsonLogger implements LoggerService {
     const context = strings[strings.length - 1];
     const trace = isError && strings.length > 1 ? strings[0] : undefined;
     const logContext = getLogContext();
-   const activeSpan = otelTrace.getSpan(otelContext.active())?.spanContext();
+    const activeSpan = otelTrace.getSpan(otelContext.active())?.spanContext();
     const span = activeSpan && isSpanContextValid(activeSpan) ? activeSpan : undefined;
   
     const entry: JsonLogEntry = {
