@@ -104,11 +104,13 @@ services:
       # Generado por deploy.sh a partir de keycloak/realm-export.json con
       # las redirect URIs HTTPS del dominio del cliente search-ui.
       - ./keycloak/realm-export.prod.json:/opt/keycloak/data/import/realm-export.json:ro
+    # Con KC_HTTP_RELATIVE_PATH=/auth los endpoints de salud del puerto de
+    # gestion tambien quedan bajo /auth: /auth/health/ready.
     healthcheck:
       test:
         [
           "CMD-SHELL",
-          "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3",
+          "exec 3<>/dev/tcp/localhost/9000 && printf 'GET /auth/health/ready HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3",
         ]
       interval: 10s
       timeout: 5s
@@ -141,7 +143,7 @@ services:
       DATABASE_URL: postgres://${OCR_DB_USER:-ocr}:${OCR_DB_PASSWORD}@postgres:5432/${OCR_DB_NAME:-ocr}
       OCR_JWT_ISSUER: ${JWT_ISSUER:?deploy.sh lo deriva de PUBLIC_DOMAIN}
       OCR_JWT_AUDIENCE: ${OCR_JWT_AUDIENCE:-ocr-api}
-      OCR_JWT_JWKS_URL: http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/certs
+      OCR_JWT_JWKS_URL: http://keycloak:8080/auth/realms/paperless-ocr/protocol/openid-connect/certs
       S3_ENDPOINT: http://minio:9000
       S3_BUCKET: ${S3_BUCKET:-ocr-artifacts}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:?defina S3_ACCESS_KEY en .env}
@@ -248,8 +250,8 @@ services:
       OCR_MAX_FILE_BYTES: ${OCR_MAX_FILE_BYTES:-20971520}
       ACL_JWT_ISSUER: ${JWT_ISSUER}
       ACL_JWT_AUDIENCE: ${ACL_JWT_AUDIENCE:-acl-api}
-      ACL_JWT_JWKS_URL: http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/certs
-      OCR_OAUTH_TOKEN_URL: http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/token
+      ACL_JWT_JWKS_URL: http://keycloak:8080/auth/realms/paperless-ocr/protocol/openid-connect/certs
+      OCR_OAUTH_TOKEN_URL: http://keycloak:8080/auth/realms/paperless-ocr/protocol/openid-connect/token
       OCR_OAUTH_CLIENT_ID: ${OCR_OAUTH_CLIENT_ID:-acl-service}
       OCR_OAUTH_CLIENT_SECRET: ${OCR_OAUTH_CLIENT_SECRET:?defina OCR_OAUTH_CLIENT_SECRET en .env}
       OCR_OAUTH_SCOPE: ${OCR_OAUTH_SCOPE:-ocr}
@@ -341,7 +343,7 @@ services:
       PAPERLESS_ACL_URL: http://acl:3000
       PAPERLESS_ACL_SCORE: ${PAPERLESS_ACL_SCORE:-20}
       PAPERLESS_ACL_TIMEOUT: ${PAPERLESS_ACL_TIMEOUT:-150}
-      PAPERLESS_ACL_OAUTH_TOKEN_URL: http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/token
+      PAPERLESS_ACL_OAUTH_TOKEN_URL: http://keycloak:8080/auth/realms/paperless-ocr/protocol/openid-connect/token
       PAPERLESS_ACL_OAUTH_CLIENT_ID: ${PAPERLESS_ACL_OAUTH_CLIENT_ID:-paperless-plugin}
       PAPERLESS_ACL_OAUTH_CLIENT_SECRET: ${PAPERLESS_ACL_OAUTH_CLIENT_SECRET:?defina PAPERLESS_ACL_OAUTH_CLIENT_SECRET en .env}
       PAPERLESS_ACL_OAUTH_SCOPE: ${PAPERLESS_ACL_OAUTH_SCOPE:-acl}
@@ -517,7 +519,7 @@ services:
       SEARCH_DEFAULT_VISIBILITY: ${SEARCH_DEFAULT_VISIBILITY:-restricted}
       JWT_ISSUER: ${JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-search-api}
-      JWKS_URI: http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/certs
+      JWKS_URI: http://keycloak:8080/auth/realms/paperless-ocr/protocol/openid-connect/certs
       SEARCH_SEMANTIC_ENABLED: ${SEARCH_SEMANTIC_ENABLED:-true}
       SEARCH_EMBEDDING_CACHE_DIR: /home/node/.cache/huggingface
       OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://tempo:4318}"
@@ -549,7 +551,7 @@ services:
       SEARCH_INDEXING_MAX_ATTEMPTS: "4"
       JWT_ISSUER: ${JWT_ISSUER}
       JWT_AUDIENCE: ${JWT_AUDIENCE:-search-api}
-      JWKS_URI: http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/certs
+      JWKS_URI: http://keycloak:8080/auth/realms/paperless-ocr/protocol/openid-connect/certs
       SEARCH_SEMANTIC_ENABLED: ${SEARCH_SEMANTIC_ENABLED:-true}
       SEARCH_EMBEDDING_CACHE_DIR: /home/node/.cache/huggingface
       OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://tempo:4318}"
@@ -584,5 +586,8 @@ volumes:
   caddy_config:
 
 networks:
+  # Nombre fijo capstone-network: la pila de observabilidad se une a esta red
+  # como external y Promtail solo recolecta contenedores conectados a ella.
   capstone:
+    name: capstone-network
     driver: bridge
