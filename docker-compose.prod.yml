@@ -579,5 +579,8 @@ volumes:
   caddy_config:
 
 networks:
+  # Nombre fijo capstone-network: la pila de observabilidad se une a esta red
+  # como external y Promtail solo recolecta contenedores conectados a ella.
   capstone:
+    name: capstone-network
     driver: bridge
