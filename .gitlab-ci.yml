@@ -56,6 +56,7 @@ verify_code:
     - npm run build
     - npm run lint
     - npm test -- --ci --coverage --coverageReporters=text --coverageReporters=lcov --coverageReporters=cobertura
+    - npm run test:e2e:api
   artifacts:
     when: always
     paths:

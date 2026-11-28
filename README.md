@@ -17,12 +17,27 @@ npm install
 
 ## Stack completo con Docker Compose
 
-El archivo `docker-compose.yml` raíz orquesta PostgreSQL, RabbitMQ, Keycloak, el almacenamiento S3-compatible, la ACL, Paperless-ngx, Kong, la API OCR, el relay del outbox, el Worker y —de forma opcional bajo el perfil search-ui— la mini UI de búsqueda (ADR-0017). Las variables de desarrollo están documentadas en [`.env.example`](.env.example); cópielo a `.env` antes de ajustar valores:
+El archivo `docker-compose.yml` raíz orquesta PostgreSQL, RabbitMQ, Keycloak, el almacenamiento S3-compatible, la ACL, Paperless-ngx, Kong, la API OCR, el relay del outbox, el Worker y la mini UI de búsqueda (ADR-0017). En desarrollo local, Docker Compose fusiona automáticamente `docker-compose.override.yml`, que inyecta PAPERLESS_OCR_EVENT_OUTBOX_DIR en el webserver, levanta el publicador de eventos de fallback paperless-ocr-events y habilita search-ui sin banderas manuales ni contenedores huérfanos al apagar. Las variables de desarrollo están documentadas en [`.env.example`](.env.example); cópielo a `.env` antes de ajustar valores:
 
-Para logs, métricas y trazas del workspace, consulte el [stack de observabilidad](prototype/observability/README.md).
+Para logs, métricas y trazas del workspace, consulte el [stack de observabilidad](prototype/observability/README.md). Para la arquitectura multi-repositorio de pipelines, scripts de arranque/salud y despliegue en Azure, consulte [CI/CD y automatización](prototype/ci-cd/README.md).
 
 ```bash
 cp .env.example .env
+```
+
+### Atajo recomendado: orquestador simétrico del workspace completo
+
+Para levantar o detener en el orden correcto este repositorio junto con `../search-service` y, de forma opcional, `prototype/observability/`:
+
+```bash
+# Levanta OCR + legado + Search + observabilidad y ejecuta sondas de salud al final
+prototype/ci-cd/local-stack.sh up --with-observability
+
+# Verifica en cualquier momento contenedores y sondas HTTP de todo el stack
+prototype/ci-cd/verify-stack-health.sh --mode local
+
+# Apaga en orden inverso (observabilidad -> search-service -> ocr-service) sin huerfanos
+prototype/ci-cd/local-stack.sh down
 ```
 
 ### Modo A: desde imágenes publicadas en GitLab Container Registry (pull sin build local)
@@ -47,7 +62,7 @@ SEARCH_UI_IMAGE=registry.gitlab.com/jala-university1/cohort-3/es.cssd-365.ga.t2.
 
 ```bash
 # Descarga ACL, Paperless y la mini UI desde GitLab Container Registry
-docker compose --profile search-ui pull acl paperless-webserver search-ui
+docker compose pull acl paperless-webserver search-ui
 
 # Opcion 1 (100% pull): bajar tambien la imagen publicada de ocr-service y etiquetarla para el compose
 docker pull registry.gitlab.com/jala-university1/cohort-3/es.cssd-365.ga.t2.26.m2/se/group-01/ocr-service:develop
@@ -57,7 +72,7 @@ docker tag registry.gitlab.com/jala-university1/cohort-3/es.cssd-365.ga.t2.26.m2
 # docker compose build ocr-api
 
 # Levanta todos los contenedores sin compilar ../acl-service, ../paperless-legacy ni ../search-front-end
-docker compose --profile search-ui up -d --no-build --wait
+docker compose up -d --no-build --wait
 ```
 
 ### Modo B: compilación local desde repositorios hermanos
@@ -65,18 +80,11 @@ docker compose --profile search-ui up -d --no-build --wait
 Manteniendo en `.env` los tags locales por defecto (capstone/acl-service:local, capstone/paperless-ngx-acl:local y capstone/search-ui:local), Docker Compose construye cada imagen desde `../acl-service`, `../paperless-legacy` y `../search-front-end`:
 
 ```bash
-# Stack base + Kong (sin la mini UI)
+# Levanta todo el stack de ocr-service (incluye paperless-ocr-events y search-ui via docker-compose.override.yml)
 docker compose up -d --build --wait
-
-# Stack completo incluyendo la mini UI de busqueda en /search-ui
-docker compose --profile search-ui up -d --build --wait
 ```
 
-El archivo `docker-compose.local-build.yml` se conserva para fijar explícitamente las mismas imágenes locales; ya no es obligatorio:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.local-build.yml up -d --build --wait
-```
+El archivo `docker-compose.local-build.yml` solo se conserva por compatibilidad con el arnés aislado de `test/e2e-compose/start-stack.sh` (que pasa banderas de archivo explícitas para levantar únicamente el subconjunto de Fase 1); para uso interactivo basta docker compose up -d --wait.
 
 ### Integración con el Microservicio de Búsqueda (Fase 2)
 
@@ -95,10 +103,10 @@ docker tag registry.gitlab.com/jala-university1/cohort-3/es.cssd-365.ga.t2.26.m2
 docker compose -f docker-compose.yml -f docker-compose.capstone.yml up -d --no-build elasticsearch search-api search-indexer
 ```
 
-Para detener el stack de OCR:
+Para detener el stack de OCR (detenga primero `prototype/observability/` y `../search-service` si los levantó manualmente, o use `prototype/ci-cd/local-stack.sh down`):
 
 ```bash
-docker compose --profile search-ui down
+docker compose down --remove-orphans
 ```
 
 Los valores por defecto son de desarrollo (credenciales de Keycloak, PostgreSQL, RabbitMQ y MinIO/S3). No use secretos reales en `.env` ni en el repositorio. El bucket S3-compatible se crea con el job minio-init; la API, el Worker y la ACL esperan a que termine.
@@ -110,7 +118,7 @@ El archivo `.env.example` contiene la lista completa; este resumen agrupa las va
 | Grupo | Variables principales | Uso |
 | --- | --- | --- |
 | Imágenes y UI | ACL_IMAGE, PAPERLESS_IMAGE, SEARCH_UI_IMAGE, SEARCH_UI_BUILD_CONTEXT | Tags o digests del Container Registry para hacer pull, o tags locales para compilar desde los repositorios hermanos. |
-| Mini UI de búsqueda | SEARCH_UI_KEYCLOAK_URL, SEARCH_UI_ALLOW_MANUAL_TOKEN | URL pública de Keycloak leída en runtime por Next.js y habilitación opcional del modo de token manual (perfil search-ui, ADR-0017). |
+| Mini UI de búsqueda | SEARCH_UI_KEYCLOAK_URL, SEARCH_UI_ALLOW_MANUAL_TOKEN | URL pública de Keycloak leída en runtime por Next.js y habilitación opcional del modo de token manual (ADR-0017; el override local la habilita sin perfil). |
 | OCR PostgreSQL | `OCR_DB_NAME`, `OCR_DB_USER`, `OCR_DB_PASSWORD`, `OCR_DB_PORT` | Base `ocr` y puerto publicado `55432`; el compose construye `DATABASE_URL`. |
 | RabbitMQ | `RABBITMQ_DEFAULT_USER`, `RABBITMQ_DEFAULT_PASS`, `RABBITMQ_PORT`, `RABBITMQ_MANAGEMENT_PORT` | Broker, consola de gestión y credenciales de desarrollo. |
 | OCR API | `OCR_API_PORT`, `OCR_JWT_ISSUER`, `OCR_JWT_AUDIENCE`, `OCR_JWT_JWKS_URL` | Puerto de la API y validación JWT/JWKS con scope `ocr`. |
@@ -161,7 +169,7 @@ Kong Gateway OSS 3.9.4 corre en modo DB-less como punto único de entrada HTTP d
 | GET /v1/search | search-api:3000 | Consulta del Microservicio de Búsqueda (rate-limiting 10 req/min por IP). |
 | GET /v1/suggest | search-api:3000 | Sugerencias/autocompletado. |
 | GET /v1/health* | search-api:3000 | Liveness y readiness del servicio de Búsqueda. |
-| GET /search-ui y /search-ui/* | search-ui:3000 | Mini UI de búsqueda de solo lectura en Next.js con basePath /search-ui y strip_path desactivado (ADR-0017, perfil search-ui). |
+| GET /search-ui y /search-ui/* | search-ui:3000 | Mini UI de búsqueda de solo lectura en Next.js con basePath /search-ui y strip_path desactivado (ADR-0017). |
 | /* (cualquier otra) | paperless-webserver:8000 | SPA y API de Paperless-ngx (catch-all de menor prioridad; límite de body 20 MiB, alineado con OCR_MAX_FILE_BYTES). |
 
 Políticas de borde declaradas: `correlation-id` (genera o propaga `X-Correlation-ID` y la devuelve en la respuesta — los servicios Nest la leen como `x-correlation-id` en sus logs JSON), `request-size-limiting` sobre el servicio de Paperless, `rate-limiting` local sobre el servicio de Búsqueda y `cors` global. No hay validación JWT ni consumidores en el borde: cada servicio destino valida el token contra el JWKS del realm (decisión 2026-11-19, ADR-0011).
@@ -176,10 +184,10 @@ Arranque y verificación:
 docker compose up -d --wait kong            # kong espera a paperless-webserver
 curl -i http://localhost:8000/              # SPA de Paperless via Kong
 curl -i http://localhost:8000/v1/health     # health del servicio de Busqueda
-curl -i http://localhost:8000/search-ui     # mini UI de busqueda (con --profile search-ui)
+curl -i http://localhost:8000/search-ui     # mini UI de busqueda (la levanta el override local por defecto)
 ```
 
-Los cambios en `gateway/kong.yml` se aplican reiniciando el contenedor (DB-less no recarga en caliente): `docker compose restart kong`. La Admin API solo escucha en `127.0.0.1:8003` del host. En la respuesta se observa `X-Correlation-ID` (propagada si el cliente la envía) y los headers `X-RateLimit-*` en las rutas de búsqueda.
+Los cambios en `gateway/kong.yml` se aplican reiniciando el contenedor (DB-less no recarga en caliente): docker compose restart kong. La Admin API solo escucha en `127.0.0.1:8003` del host. En la respuesta se observa `X-Correlation-ID` (propagada si el cliente la envía) y los headers `X-RateLimit-*` en las rutas de búsqueda.
 
 ## Scripts
 
@@ -259,7 +267,7 @@ docker compose down -v
 
 ### RabbitMQ local y topología
 
-El compose incluye RabbitMQ 3.13 con consola de gestión en el puerto `15672`:
+El compose incluye RabbitMQ 3.13 con consola de gestión en el puerto 15672:
 
 ```bash
 docker compose up -d rabbitmq
@@ -286,7 +294,7 @@ Los mensajes `JobQueued` usan el header `x-attempt` y viajan como persistentes c
 
 Si el broker de desarrollo conserva colas con nombres o argumentos anteriores, elimínelas o recréelas antes de arrancar; `assertQueue` falla con `PRECONDITION_FAILED` cuando los argumentos no coinciden. No borre colas con mensajes que deban conservarse.
 
-El relay valida `RABBITMQ_URL` y `RABBITMQ_PUBLISH_TIMEOUT_MS` (entero positivo, por defecto `5000`) al arrancar. El Worker valida `RABBITMQ_URL`. No hay reconexión automática y no se usa `amqp-connection-manager`: si el broker o la conexión caen, el proceso debe reiniciarse bajo supervisión.
+El relay valida RABBITMQ_URL y RABBITMQ_PUBLISH_TIMEOUT_MS (entero positivo, por defecto 5000) al arrancar, y el Worker valida RABBITMQ_URL. Ambos procesos aplican backoff exponencial con jitter en la conexión inicial y reconectan automáticamente la sesión AMQP ante caídas transitorias del broker (controlado por las variables RABBITMQ_CONNECT_MAX_ATTEMPTS, RABBITMQ_CONNECT_INITIAL_DELAY_MS y RABBITMQ_CONNECT_MAX_DELAY_MS).
 
 ### Pruebas de integración
 
@@ -464,9 +472,9 @@ El proyecto incluye:
 
 Los adaptadores in-memory solo sirven para pruebas y para ejecutar el scaffold sin infraestructura: los caminos reales se seleccionan por entorno — PostgreSQL con DATABASE_URL, RabbitMQ con RABBITMQ_URL, S3-compatible con S3_ENDPOINT y Scribe.js con OCR_ENGINE=scribe. Sin esas variables el motor temporal falla de forma controlada con ENGINE_UNAVAILABLE.
 
-El Worker consume mensajes reales y ejecuta `ProcessJobUseCase` con los adaptadores seleccionados por entorno. El resultado OCR se persiste en PostgreSQL (texto, páginas y warnings). La suite de Compose cubre el camino feliz con texto y PDF buscable, la publicación de `OcrCompleted`, la correlación en ACL/API/Worker (`verify:logs` añade el relay), seguridad con Keycloak, rollback, DLQ, documento cifrado, apertura del circuit breaker y consumo con dos réplicas del Worker. El evento `OcrCompleted` todavía no transporta el texto OCR (B2), así que el futuro servicio de Búsqueda deberá resolver `artifact_ref` o esperar un cambio de contrato. Falta únicamente el consumidor de Search. La integración AMQP cubre topología, confirms, enrutamiento de reintento, deduplicación y cierre ordenado.
+El Worker consume mensajes reales y ejecuta `ProcessJobUseCase` con los adaptadores seleccionados por entorno. El resultado OCR se persiste en PostgreSQL (texto, páginas y warnings). La suite de Compose cubre el camino feliz con texto y PDF buscable, la publicación de `OcrCompleted`, la correlación en ACL/API/Worker (`verify:logs` añade el relay), seguridad con Keycloak, rollback, DLQ, documento cifrado, apertura del circuit breaker y consumo con dos réplicas del Worker. El evento OcrCompleted ya transporta el cuerpo enriquecido de ADR-0015 (result_text, result_ref y metadatos documentales), que el indexador del Microservicio de Búsqueda consume desde search.indexing enlazada a ocr.events. La integración AMQP cubre topología, confirms, enrutamiento de reintento, deduplicación y cierre ordenado.
 
-Quedan NO verificados: la caída y recuperación real del contenedor RabbitMQ con worker y relay en ejecución, el timeout de confirmación con un broker que acepta la conexión pero deja de confirmar, el crash del relay después de confirmar y antes de marcar `PUBLISHED`, y el consumidor de Search. No hay reconexión automática ni `amqp-connection-manager`; si el broker cae, hay que reiniciar el proceso bajo supervisión.
+Quedan NO verificados: la caída y recuperación real del contenedor RabbitMQ con worker y relay en ejecución, el timeout de confirmación con un broker que acepta la conexión pero deja de confirmar, y el crash del relay después de confirmar y antes de marcar PUBLISHED. La reconexión automática AMQP con backoff exponencial ya está implementada en relay y Worker (variables RABBITMQ_CONNECT_MAX_ATTEMPTS, RABBITMQ_CONNECT_INITIAL_DELAY_MS y RABBITMQ_CONNECT_MAX_DELAY_MS); lo pendiente es ejercitarla en una caída real del contenedor del broker, no reiniciar el proceso manualmente.
 
 `maxAttempts` del job no se persiste: el relay usa `outbox_message.attempts` y su propio máximo configurable, no el `maxAttempts` del job.
 
