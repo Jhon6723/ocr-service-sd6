@@ -203,6 +203,18 @@ if [ "$ACTIVE_MODE" = "prod" ]; then
     exit 1
   fi
 
+  # Las URLs derivadas son variables obligatorias (:?) del compose prod y no
+  # estan en .env: deploy.sh las exporta al ejecutar este script via exec, pero
+  # una corrida manual debe derivarlas igual para que `docker compose ps` pueda
+  # interpolar el archivo.
+  : "${KEYCLOAK_HOSTNAME:=https://${PUBLIC_DOMAIN}/auth}"
+  : "${JWT_ISSUER:=https://${PUBLIC_DOMAIN}/auth/realms/paperless-ocr}"
+  : "${PAPERLESS_URL:=https://${PUBLIC_DOMAIN}}"
+  : "${PAPERLESS_CSRF_TRUSTED_ORIGINS:=https://${PUBLIC_DOMAIN}}"
+  : "${SEARCH_UI_KEYCLOAK_URL:=https://${PUBLIC_DOMAIN}/auth}"
+  export KEYCLOAK_HOSTNAME JWT_ISSUER PAPERLESS_URL \
+         PAPERLESS_CSRF_TRUSTED_ORIGINS SEARCH_UI_KEYCLOAK_URL
+
   dc_prod() {
     docker compose --project-directory "$ROOT_DIR" -p "$PROD_PROJECT" \
       --env-file "$ENV_FILE" -f "$PROD_COMPOSE" "$@"
