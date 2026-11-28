@@ -102,6 +102,7 @@ function toPendingOutboxMessage(
       id: row.id,
       eventType: 'OcrCompleted',
       payload: row.payload as unknown as OcrCompletedMessage,
+      ...(row.traceContext ? { traceContext: row.traceContext } : {}),
     };
   }
 
