@@ -34,6 +34,7 @@ export interface ProcessJobResult {
   status: JobStatus;
   outcome: ProcessJobOutcome;
   resultRef: string | null;
+  errorCode?: OcrErrorCode;
 }
 
 interface ProcessingFailure {
@@ -122,6 +123,7 @@ export class ProcessJobUseCase {
 
     let outcome: ProcessJobOutcome;
     let outbox: OutboxEvent | null = null;
+    let errorCode: OcrErrorCode | undefined;
 
     if (job.artifactRef === null || job.artifactRef.trim().length === 0) {
       job.markFailedPermanently(
@@ -155,6 +157,8 @@ export class ProcessJobUseCase {
         };
       } catch (error) {
         const failure = toProcessingFailure(error);
+
+        errorCode = failure.code;
 
         if (failure.permanent) {
           job.markFailedPermanently(failure.code, failure.message);
@@ -190,6 +194,7 @@ export class ProcessJobUseCase {
       status: job.status,
       outcome,
       resultRef: job.resultRef,
+      ...(errorCode !== undefined ? { errorCode } : {}),
     };
   }
 

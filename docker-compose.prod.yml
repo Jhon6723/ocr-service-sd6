@@ -148,6 +148,7 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:?defina S3_SECRET_KEY en .env}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_FORCE_PATH_STYLE: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://tempo:4318}"
     depends_on:
       ocr-migrate:
         condition: service_completed_successfully
@@ -179,6 +180,7 @@ services:
       OUTBOX_RELAY_BATCH_SIZE: ${OUTBOX_RELAY_BATCH_SIZE:-10}
       OUTBOX_RELAY_MAX_ATTEMPTS: ${OUTBOX_RELAY_MAX_ATTEMPTS:-5}
       RABBITMQ_PUBLISH_TIMEOUT_MS: ${RABBITMQ_PUBLISH_TIMEOUT_MS:-5000}
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://tempo:4318}"
     depends_on:
       ocr-migrate:
         condition: service_completed_successfully
@@ -211,6 +213,7 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_FORCE_PATH_STYLE: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://tempo:4318}"
     depends_on:
       ocr-migrate:
         condition: service_completed_successfully
@@ -257,6 +260,7 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY}
       S3_REGION: ${S3_REGION:-us-east-1}
       S3_FORCE_PATH_STYLE: "true"
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://tempo:4318}"
     depends_on:
       ocr-api:
         condition: service_healthy
@@ -345,6 +349,7 @@ services:
       # Outbox de eventos de compatibilidad (equivalente al overlay
       # paperless-legacy/docker-compose.ocr-events.yml).
       PAPERLESS_OCR_EVENT_OUTBOX_DIR: /usr/src/paperless/data/ocr-event-outbox
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://tempo:4318}"
     volumes:
       - paperless_data:/usr/src/paperless/data
       - paperless_media:/usr/src/paperless/media
@@ -515,6 +520,7 @@ services:
       JWKS_URI: http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/certs
       SEARCH_SEMANTIC_ENABLED: ${SEARCH_SEMANTIC_ENABLED:-true}
       SEARCH_EMBEDDING_CACHE_DIR: /home/node/.cache/huggingface
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://tempo:4318}"
     volumes:
       - hf-cache:/home/node/.cache/huggingface
     networks:
@@ -546,6 +552,7 @@ services:
       JWKS_URI: http://keycloak:8080/realms/paperless-ocr/protocol/openid-connect/certs
       SEARCH_SEMANTIC_ENABLED: ${SEARCH_SEMANTIC_ENABLED:-true}
       SEARCH_EMBEDDING_CACHE_DIR: /home/node/.cache/huggingface
+      OTEL_EXPORTER_OTLP_ENDPOINT: "${OTEL_EXPORTER_OTLP_ENDPOINT:-http://tempo:4318}"
     volumes:
       - hf-cache:/home/node/.cache/huggingface
     networks:

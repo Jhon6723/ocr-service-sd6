@@ -10,6 +10,7 @@ import type { OcrCompletedMessage } from '../../domain/messages/ocr-completed.me
 import type { ConnectAmqpOptions } from './amqp-connection';
 import { connectAmqpWithRetry } from './amqp-connection';
 import { AMQP_TOPOLOGY, declareTopology } from './amqp-topology';
+import { outboxPublishDuration } from '../../../shared/observability/relay-metrics';
 
 const DEFAULT_PUBLISH_TIMEOUT_MS = 5000;
 
@@ -104,6 +105,7 @@ export class AmqpJobPublisher implements JobPublisher, OnApplicationShutdown {
       messageId: options.messageId,
       correlationId: message.correlation_id,
       headers: {
+        ...options.traceContext,
         'x-attempt': options.attempt,
       },
     };
@@ -144,6 +146,7 @@ export class AmqpJobPublisher implements JobPublisher, OnApplicationShutdown {
       correlationId: message.correlation_id,
       type: 'OcrCompleted',
       headers: {
+        ...options.traceContext,
         'x-schema-version': 1,
       },
     };
@@ -264,6 +267,7 @@ export class AmqpJobPublisher implements JobPublisher, OnApplicationShutdown {
   private publishWithConfirmation(
     publish: (callback: (error: unknown) => void) => boolean,
   ): Promise<void> {
+    const stopTimer = outboxPublishDuration.startTimer();
     return new Promise<void>((resolve, reject) => {
       let settled = false;
       const finish = (error?: unknown): void => {
@@ -272,6 +276,7 @@ export class AmqpJobPublisher implements JobPublisher, OnApplicationShutdown {
         }
 
         settled = true;
+        stopTimer({ outcome: error ? 'error' : 'success' });
         clearTimeout(timer);
 
         if (error) {

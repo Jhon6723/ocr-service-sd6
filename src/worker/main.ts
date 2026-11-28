@@ -5,17 +5,33 @@ import {
   validateRabbitMqUrl,
 } from '../shared/config/rabbitmq.config';
 import { JsonLogger } from '../shared/logging/json.logger';
+import { startWorkerMetricsServer } from '../shared/observability/worker-metrics';
 import { AmqpConsumer } from './amqp-consumer';
 import { WorkerModule } from './worker.module';
+import '../shared/observability/ocr-worker-tracing';
 
 async function bootstrap(): Promise<void> {
   const logger = new JsonLogger('ocr-worker');
   validateRabbitMqUrl();
   validateRabbitMqConnectRetryConfig();
+
   const app = await NestFactory.createApplicationContext(WorkerModule, {
     logger,
   });
-  // Habilita los hooks de apagado ordenado nativos de NestJS (SIGTERM, SIGINT)
+
+  const metricsServer = await startWorkerMetricsServer().catch(
+    async (error: unknown) => {
+      await app.close();
+      throw error;
+    },
+  );
+
+  const closeMetrics = (): void => {
+    metricsServer.close();
+  };
+
+  process.once('SIGINT', closeMetrics);
+  process.once('SIGTERM', closeMetrics);
   app.enableShutdownHooks();
 
   const consumer = app.get(AmqpConsumer);
@@ -25,7 +41,10 @@ async function bootstrap(): Promise<void> {
       undefined,
       'Bootstrap',
     );
+
     process.exitCode = 1;
+    closeMetrics();
+
     void app.close().finally(() => {
       process.exit(1);
     });

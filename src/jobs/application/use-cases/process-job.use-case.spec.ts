@@ -177,6 +177,7 @@ describe('ProcessJobUseCase', () => {
       status: JobStatus.Failed,
       outcome: 'failed',
       resultRef: null,
+      errorCode: OcrErrorCode.EncryptedPdf,
     });
     expect(job.status).toBe(JobStatus.Failed);
     expect(job.errorCode).toBe(OcrErrorCode.EncryptedPdf);
@@ -202,6 +203,7 @@ describe('ProcessJobUseCase', () => {
       status: JobStatus.Queued,
       outcome: 'retry',
       resultRef: null,
+      errorCode: OcrErrorCode.OcrTimeout,
     });
     expect(job.status).toBe(JobStatus.Queued);
     expect(job.attempts).toBe(1);
@@ -236,6 +238,7 @@ describe('ProcessJobUseCase', () => {
       status: JobStatus.DeadLettered,
       outcome: 'dead_lettered',
       resultRef: null,
+      errorCode: OcrErrorCode.OcrTimeout,
     });
     expect(job.errorCode).toBe(OcrErrorCode.OcrTimeout);
     expect(repository.commitProcessed).toHaveBeenCalledWith({

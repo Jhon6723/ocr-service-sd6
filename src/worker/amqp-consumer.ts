@@ -16,6 +16,8 @@ import { AmqpTopologyInitializer } from '../jobs/infrastructure/amqp/amqp-topolo
 import { resolveCorrelationId } from '../shared/logging/correlation-id';
 import { runWithLogContext } from '../shared/logging/log-context';
 import { PoisonMessageError } from './poison-message.error';
+import { ocrJobTransitions } from '../shared/observability/worker-metrics';
+import { propagation, ROOT_CONTEXT, SpanKind, trace, SpanStatusCode } from '@opentelemetry/api';
 
 type EventSource = {
   on?: (event: string, listener: (...args: unknown[]) => void) => unknown;
@@ -102,6 +104,37 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
   }
 
   private async handleMessage(msg: amqp.ConsumeMessage): Promise<void> {
+    const headers = msg.properties.headers ?? {};
+    const carrier: Record<string, string> = {};
+
+    for (const key of ['traceparent', 'tracestate']) {
+      const value: unknown = headers[key];
+      if (typeof value === 'string') {
+        carrier[key] = value;
+      }
+    }
+
+    const parent = propagation.extract(ROOT_CONTEXT, carrier);
+
+    await trace.getTracer('ocr-worker').startActiveSpan(
+      'OCR process job',
+      { kind: SpanKind.CONSUMER },
+      parent,
+      async (span) => {
+        try {
+          await this.processMessage(msg);
+        } catch (error) {
+          span.recordException(error instanceof Error ? error : String(error));
+          span.setStatus({ code: SpanStatusCode.ERROR });
+          throw error;
+        } finally {
+          span.end();
+        }
+      },
+    );
+  }
+
+  private async processMessage(msg: amqp.ConsumeMessage): Promise<void> {
     let parsed: unknown;
 
     try {
@@ -155,6 +188,24 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
 
           const result = await this.processJobUseCase.execute(command);
 
+          if (result.outcome === 'succeeded') {
+            ocrJobTransitions.inc({
+              transition: 'succeeded',
+              error_code: 'none',
+            });
+          }
+
+          if (
+            result.outcome === 'retry' ||
+            result.outcome === 'failed' ||
+            result.outcome === 'dead_lettered'
+          ) {
+            trace.getActiveSpan()?.setStatus({
+              code: SpanStatusCode.ERROR,
+              message: result.outcome,
+            });
+          }
+
           switch (result.outcome) {
             case 'succeeded':
             case 'already_succeeded':
@@ -165,6 +216,11 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
               }
               break;
             case 'retry':
+              ocrJobTransitions.inc({
+                transition: 'retried',
+                error_code: result.errorCode ?? 'unknown',
+              });
+
               if (this.safeAck(msg)) {
                 this.logger.warn(
                   `Job ${command.jobId} had a transient failure; the outbox row is committed and the relay will publish the retry.`,
@@ -180,6 +236,10 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
               break;
             case 'failed':
               if (this.safeNack(msg)) {
+                ocrJobTransitions.inc({
+                  transition: 'dead_lettered',
+                  error_code: result.errorCode ?? 'unknown',
+                });
                 this.logger.error(
                   `Job ${command.jobId} failed permanently; nacked to the DLQ.`,
                 );
@@ -187,6 +247,10 @@ export class AmqpConsumer implements OnModuleInit, OnApplicationShutdown {
               break;
             case 'dead_lettered':
               if (this.safeNack(msg)) {
+                ocrJobTransitions.inc({
+                  transition: 'dead_lettered',
+                  error_code: result.errorCode ?? 'unknown',
+                });
                 this.logger.error(
                   `Job ${command.jobId} exhausted its attempts; nacked to the DLQ.`,
                 );

@@ -72,10 +72,12 @@ export class OutboxRelay {
         await this.publisher.publishJobQueued(message.payload, {
           messageId: message.id,
           attempt: message.attempt,
+          ...(message.traceContext ? { traceContext: message.traceContext } : {}),
         });
       } else {
         await this.publisher.publishOcrCompleted(message.payload, {
           messageId: message.id,
+          ...(message.traceContext ? { traceContext: message.traceContext } : {}),
         });
       }
 
