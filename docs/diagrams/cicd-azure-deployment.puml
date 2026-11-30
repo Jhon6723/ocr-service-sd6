@@ -1,0 +1,133 @@
+@startuml
+title Pipeline CI/CD multi-repositorio y despliegue inmutable en Azure\nLaboratorio E.9 (ADR-0018)
+
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName sans-serif
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam roundCorner 8
+skinparam ArrowColor #334155
+skinparam ArrowThickness 1.5
+skinparam note {
+  BorderColor #94A3B8
+  BackgroundColor #FEFCE8
+  FontColor #0F172A
+}
+<style>
+node {
+  .repo {
+    BackgroundColor #F1F5F9
+    BorderColor #94A3B8
+  }
+  .ci {
+    BackgroundColor #DBEAFE
+    BorderColor #334155
+  }
+  .registry {
+    BackgroundColor #E0E7FF
+    BorderColor #334155
+  }
+  .vm {
+    BackgroundColor #ECFDF5
+    BorderColor #334155
+  }
+  .edge {
+    BackgroundColor #BBF7D0
+    BorderColor #334155
+  }
+  .gateway {
+    BackgroundColor #DBEAFE
+    BorderColor #334155
+  }
+  .service {
+    BackgroundColor #EFF6FF
+    BorderColor #94A3B8
+  }
+  .infra {
+    BackgroundColor #F1F5F9
+    BorderColor #94A3B8
+  }
+}
+</style>
+
+actor "Equipo\ncommit / merge request" as dev
+
+package "Cinco repositorios" as repos <<repo>> {
+  node "ocr-service\n.gitlab-ci.yml" as r_ocr <<repo>>
+  node "acl-service\n.gitlab-ci.yml" as r_acl <<repo>>
+  node "search-service\n.gitlab-ci.yml" as r_search <<repo>>
+  node "search-front-end\n.gitlab-ci.yml" as r_front <<repo>>
+  node "paperless-legacy\n.gitlab-ci.yml" as r_legacy <<repo>>
+}
+
+node "GitLab CI\nstages: build -> test -> deploy" as gitlab <<ci>> {
+  node "build_image\ndocker build --platform linux/amd64\n--provenance=false\ncandidate.env (@sha256)" as build <<ci>>
+  node "test (bloqueante)\ntypecheck / build / lint\nunitarias + contratos HTTP-JWT\nsmoke del contenedor" as test <<ci>>
+  node "publish_image\nci/publish.sh\nvalida digest de 64 hex\nbuildx imagetools create" as publish <<ci>>
+}
+
+node "GitLab Container Registry\nregistry.gitlab.com/.../group-01" as registry <<registry>> {
+  artifact "ocr-service\n:<commit-sha> | :develop | :latest" as img_ocr
+  artifact "acl-service\n:<commit-sha> | :develop | :latest" as img_acl
+  artifact "search-service\n:<commit-sha> | :develop | :latest" as img_search
+  artifact "search-front-end\n:<commit-sha> | :develop | :latest" as img_front
+  artifact "paperless-legacy\n:<commit-sha> | :develop | :latest" as img_legacy
+  note right of img_ocr
+    Promocion inmutable:
+    el tag apunta al mismo
+    manifiesto @sha256 verificado.
+    Rollback = fijar el digest.
+  end note
+}
+
+node "VM Ubuntu 24.04 en Azure\nmexicocentral (Azure for Students)" as azure <<vm>> {
+  node "NSG\nsolo 22 / 80 / 443\n(443 UDP QUIC)" as nsg <<infra>>
+  node "prototype/ci-cd/deploy.sh\npull por digest + up -d --wait\nmanifiestos deploys/current.env\ny deploys/previous.env" as deploy <<vm>>
+  node "Caddy :80/:443\nTLS automatico Let's Encrypt" as caddy <<edge>>
+  node "Kong :8000\nDB-less (kong.prod.yml)\nCORS, correlation-id,\nrate-limit, size-limit" as kong <<gateway>>
+  node "Keycloak :8080\nKC_HTTP_RELATIVE_PATH=/auth" as keycloak <<service>>
+  node "paperless-webserver :8000\n+ paperless-ocr-events" as paperless <<service>>
+  node "search-api :3000\nsearch-indexer" as searchapi <<service>>
+  node "search-ui :3000\n(mini UI OIDC PKCE)" as searchui <<service>>
+  node "ocr-api :3001 / ocr-relay / ocr-worker\nacl :3000" as ocr <<service>>
+  database "PostgreSQL / RabbitMQ / Valkey\nMinIO / Elasticsearch" as data <<infra>>
+}
+
+cloud "Usuario / navegador" as user
+
+dev --> r_ocr
+dev --> r_acl
+dev --> r_search
+dev --> r_front
+dev --> r_legacy
+
+r_ocr --> build
+r_acl --> build
+r_search --> build
+r_front --> build
+r_legacy --> build
+
+build --> test : candidate.env
+test --> publish : solo si todo pasa
+publish --> registry : push por digest
+
+registry --> deploy : pull inmutable\n(Deploy Token read_registry)
+deploy --> caddy
+nsg --> caddy : 443
+user --> nsg : HTTPS
+caddy --> keycloak : /auth* (sin strip)
+caddy --> kong : resto
+kong --> paperless : /
+kong --> searchapi : /v1/search, /v1/suggest
+kong --> searchui : /search-ui
+ocr --> data
+paperless --> data
+searchapi --> data
+
+note bottom of deploy
+  La VM no clona repositorios ni compila.
+  Consume exactamente las imagenes
+  verificadas por los pipelines.
+end note
+
+@enduml

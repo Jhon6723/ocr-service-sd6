@@ -1,0 +1,3 @@
+azure-https/01-verify-stack-health-prod.jpeg	Stack completo en la VM de Azure — verify-stack-health.sh --mode prod: contenedores, jobs one-shot y sondas HTTPS en verde
+azure-https/02-paperless-certificado-letsencrypt.jpeg	Paperless-ngx en Azure — certificado Let's Encrypt (CN capstone-sd6-g1.mexicocentral.cloudapp.azure.com) servido por Caddy
+azure-https/03-docker-ps-imagenes-registry.jpeg	VM de Azure — docker ps con las imágenes :develop del GitLab Container Registry y el stack de observabilidad
