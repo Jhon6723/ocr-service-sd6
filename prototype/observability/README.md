@@ -94,11 +94,21 @@ docker compose -f prototype/observability/docker-compose.yml down -v
 | Tempo | no publicado | sin autenticacion, solo en capstone-network |
 
 Todos los puertos publicados escuchan solo en 127.0.0.1. Para acceder desde
-otra maquina se usa un tunel SSH, por ejemplo:
+otra maquina se usa un tunel SSH. Un solo comando habilita los tres puertos:
 
 ```bash
-ssh -L 3030:127.0.0.1:3030 usuario@vm
+ssh -L 3030:127.0.0.1:3030 \
+    -L 9090:127.0.0.1:9090 \
+    -L 3100:127.0.0.1:3100 \
+    usuario@vm
 ```
+
+En la VM de Azure del capstone el host es
+capstone-sd6-g1.mexicocentral.cloudapp.azure.com (o su IP estatica) y el
+usuario azureuser; el procedimiento completo esta en
+docs/runbook-despliegue-azure-vm.md, seccion "Acceso operativo a la
+observabilidad (tunel SSH)". Tempo no es accesible por tunel (no publica
+puerto): las trazas se consultan desde Grafana con el datasource Tempo.
 
 ADVERTENCIA: el usuario y la contrasena por defecto de Grafana son solo para
 desarrollo local. En la VM de Azure se debe definir GRAFANA_ADMIN_PASSWORD con

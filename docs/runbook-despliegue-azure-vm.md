@@ -316,6 +316,43 @@ Snapshot incremental creado sobre el disco del SO con la VM en ejecucion
 crearse un segundo snapshot incremental barato. Para restaurar: az disk
 create --source <snapshot> y se adjunta a una VM nueva o al OS disk.
 
+## Acceso operativo a la observabilidad (tunel SSH)
+
+Las herramientas de observabilidad no pasan por Kong ni por el NSG: Grafana,
+Prometheus y Loki escuchan solo en la interfaz loopback de la VM (127.0.0.1) y
+Tempo no publica puerto alguno (vive dentro de capstone-network recibiendo
+OTLP en 4317/4318). El acceso del operador es por tunel SSH sobre el puerto 22,
+el unico junto con 80/443 que el NSG permite. Un solo comando habilita los
+tres puertos:
+
+```bash
+ssh -L 3030:127.0.0.1:3030 \
+    -L 9090:127.0.0.1:9090 \
+    -L 3100:127.0.0.1:3100 \
+    azureuser@capstone-sd6-g1.mexicocentral.cloudapp.azure.com
+```
+
+Con el tunel abierto, desde el navegador local:
+
+| Herramienta | URL local | Credenciales |
+| --- | --- | --- |
+| Grafana | http://localhost:3030 | admin / admin por defecto |
+| Prometheus | http://localhost:9090 | sin autenticacion |
+| Loki | http://localhost:3100 | sin autenticacion (API; normalmente se consulta via Grafana Explore) |
+
+Notas operativas:
+
+- Tempo no es accesible por tunel (no publica puerto): las trazas se consultan
+  desde Grafana Explore con el datasource Tempo, que lo alcanza por la red
+  interna.
+- El tunel muere al cerrar la terminal; para dejarlo en segundo plano usar
+  ssh -fN con los mismos -L.
+- Cada integrante puede abrir su propio tunel simultaneo una vez su llave
+  publica este en el authorized_keys de azureuser. Las claves SSH se agregan
+  con: ssh azureuser@<host> "echo '<pubkey>' >> ~/.ssh/authorized_keys".
+- Verificar que los puertos locales 3030/9090/3100 esten libres antes de abrir
+  el tunel (un stack local en esos puertos produce colision silenciosa).
+
 ## Pendiente (siguientes pasos del despliegue)
 
 1. Crear el Deploy Token de GitLab con alcance read_registry (nivel grupo o
@@ -330,8 +367,8 @@ create --source <snapshot> y se adjunta a una VM nueva o al OS disk.
    capstone-network.
 5. Verificar el certificado Let's Encrypt y la validacion E2E por HTTPS:
    ingestas PDF/PNG, OcrCompleted, consultas /v1/search y /v1/suggest, login
-   OIDC PKCE en /search-ui y telemetria en Grafana por tunel SSH
-   (ssh -L 3030:127.0.0.1:3030).
+   OIDC PKCE en /search-ui y telemetria en Grafana por tunel SSH (ver la
+   seccion "Acceso operativo a la observabilidad" para el comando completo).
 6. Capturar evidencias para el entregable del Lab E.9.
 7. Al terminar la semana: az vm deallocate -g rg-capstone-sd6 -n vm-capstone-sd6
    (o eliminar el grupo de recursos completo) para detener la facturacion.
