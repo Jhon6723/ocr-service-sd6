@@ -1,4 +1,37 @@
-# Muestras anonimizadas de logs de incidentes
+# logs/
+
+Directorio de salida para registros operativos del despliegue y de la
+verificación de salud, y de evidencia de incidentes anonimizada. Los logs
+operativos generados localmente no se versionan; se conservan este README, el
+`.gitkeep` y las muestras anonimizadas de incidentes descritas abajo.
+
+## Qué va aquí
+
+- Salida de `prototype/ci-cd/deploy.sh` y `deploy.sh --rollback`.
+- Salida de `prototype/ci-cd/verify-stack-health.sh --mode local|prod`.
+- Volcados de auditoría de Loki generados por
+  `prototype/observability/scripts/export-logs.sh` (o su carpeta por defecto
+  `prototype/observability/logs/`).
+- Logs de jobs de CI/CD descargados manualmente para una incidencia.
+- Muestras anonimizadas de logs de incidentes (`*.jsonl`), ver más abajo.
+
+## Convención
+
+```text
+logs/<fecha-UTC>-<accion>-<entorno>.log
+```
+
+Ejemplo: `2026-11-29T1800Z-verify-stack-health-prod.log`.
+
+## Reglas
+
+- Nunca incluir tokens, contraseñas, contenido de `.env`, documentos completos
+  ni datos personales innecesarios.
+- Rotar o borrar los archivos operativos antiguos.
+- Para la entrega, adjuntar solo la salida resumida que evidencie el resultado
+  (por ejemplo, la línea final `TODOS LOS CHEQUEOS PASARON`).
+
+## Muestras anonimizadas de logs de incidentes
 
 Evidencia de apoyo para docs/troubleshooting.md (issue ocr-service#65).
 
