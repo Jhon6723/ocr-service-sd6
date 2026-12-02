@@ -9,7 +9,7 @@ Laboratorio E.6, Actividad 1 — Proyecto Capstone, Desarrollo de Software 6.
 - Código fuente de la PoC: [`../pocs/search-poc/`](../pocs/search-poc/)
 - Especificación OpenAPI 3.0 preliminar: [`openapi-search-v1.yaml`](openapi-search-v1.yaml)
 - ADR derivado: [`adr/0010-elasticsearch-motor-busqueda.md`](adr/0010-elasticsearch-motor-busqueda.md)
-- Insumos relacionados: [`orquestacion-coreografia-flujos.md`](orquestacion-coreografia-flujos.md), [`diagrams/subida-modern-saga.puml`](diagrams/subida-modern-saga.puml), [`arquitectura-c3-fase1.md`](arquitectura-c3-fase1.md), [`modelo-autenticacion-ocr.md`](modelo-autenticacion-ocr.md) y [`decisions.md`](decisions.md).
+- Insumos relacionados: [`orquestacion-coreografia-flujos.md`](orquestacion-coreografia-flujos.md), [`diagrams/vigentes/subida-modern-saga.puml`](diagrams/vigentes/subida-modern-saga.puml), [`arquitectura-c3-fase1.md`](arquitectura-c3-fase1.md), [`modelo-autenticacion-ocr.md`](modelo-autenticacion-ocr.md) y [`decisions.md`](decisions.md).
 
 ---
 
@@ -242,7 +242,7 @@ Decisiones clave del mapping:
 
 ### 5.3 Pipeline de indexación por eventos e idempotencia
 
-El flujo de ingestión sigue el patrón de coreografía documentado en [`diagrams/subida-modern-saga.puml`](diagrams/subida-modern-saga.puml):
+El flujo de ingestión sigue el patrón de coreografía documentado en [`diagrams/vigentes/subida-modern-saga.puml`](diagrams/vigentes/subida-modern-saga.puml):
 
 ```text
 Worker OCR (Scribe.js)

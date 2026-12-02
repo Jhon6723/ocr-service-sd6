@@ -2,13 +2,13 @@
 
 - Fecha: 2026-11-03 (actualizado 2026-11-13)
 - Estado: Kong Gateway elegido por el equipo; spike DB-less ejecutado y [ADR-0011](adr/0011-kong-gateway.md) registrado en estado Propuesto, pendiente de aceptación del equipo.
-- Insumos: diagramas del PO [`diagrams/phase-1.png`](diagrams/phase-1.png) y [`diagrams/phase-2.png`](diagrams/phase-2.png), flujos de interacción del Laboratorio E.5 en [`orquestacion-coreografia-flujos.md`](orquestacion-coreografia-flujos.md), diseño C3 en [`arquitectura-c3-fase1.md`](arquitectura-c3-fase1.md), modelo de autenticación en [`modelo-autenticacion-ocr.md`](modelo-autenticacion-ocr.md) y la evaluación de opciones de traducción en [`evaluacion-tecnologias-pendientes.md`](evaluacion-tecnologias-pendientes.md) (opción D descartada).
+- Insumos: diagramas del PO [`diagrams/historicos/phase-1.png`](diagrams/historicos/phase-1.png) y [`diagrams/historicos/phase-2.png`](diagrams/historicos/phase-2.png), flujos de interacción del Laboratorio E.5 en [`orquestacion-coreografia-flujos.md`](orquestacion-coreografia-flujos.md), diseño C3 en [`arquitectura-c3-fase1.md`](arquitectura-c3-fase1.md), modelo de autenticación en [`modelo-autenticacion-ocr.md`](modelo-autenticacion-ocr.md) y la evaluación de opciones de traducción en [`evaluacion-tecnologias-pendientes.md`](evaluacion-tecnologias-pendientes.md) (opción D descartada).
 
 ## 1. Qué problema resuelve y alcance tras descartar una UI nueva
 
 En la Fase 1 el punto de entrada del usuario es el monolito Paperless-ngx: la SPA existente de Paperless-ngx habla con la API de Django y el acoplamiento con el OCR nuevo ocurre dentro del worker de Celery (una llamada de función al plugin, no un endpoint HTTP). Un gateway de borde no puede interceptar el disparo del OCR porque el punto de corte no es HTTP, y por eso la migración de OCR usa la ACL más el plugin delgado.
 
-Actualización de alcance (Semana 6): el equipo acordó no construir una interfaz de usuario nueva (la caja SPA Fancy UI/UX del diagrama conceptual del PO se descarta como desarrollo nuevo) y conservar la SPA Angular existente de Paperless-ngx como única interfaz de usuario. Por tanto, toda subida de documentos sigue entrando siempre por Paperless-ngx (plugin -> ACL -> OCR) y, al finalizar el procesamiento, el servicio OCR publica el evento OcrCompleted en RabbitMQ hacia el Microservicio de Búsqueda (ver [`diagrams/subida-modern-saga.png`](diagrams/subida-modern-saga.png) y [`orquestacion-coreografia-flujos.md`](orquestacion-coreografia-flujos.md)).
+Actualización de alcance (Semana 6): el equipo acordó no construir una interfaz de usuario nueva (la caja SPA Fancy UI/UX del diagrama conceptual del PO se descarta como desarrollo nuevo) y conservar la SPA Angular existente de Paperless-ngx como única interfaz de usuario. Por tanto, toda subida de documentos sigue entrando siempre por Paperless-ngx (plugin -> ACL -> OCR) y, al finalizar el procesamiento, el servicio OCR publica el evento OcrCompleted en RabbitMQ hacia el Microservicio de Búsqueda (ver [`diagrams/vigentes/subida-modern-saga.png`](diagrams/vigentes/subida-modern-saga.png) y [`orquestacion-coreografia-flujos.md`](orquestacion-coreografia-flujos.md)).
 
 Bajo esta decisión, el papel de un API Gateway (Kong, NGINX o Traefik) en la Fase 2 se acota estrictamente a actuar como proxy inverso / enrutador de borde delante de la SPA existente de Paperless-ngx: encamina las operaciones de ingesta y gestión documental hacia el monolito y desvía las consultas de búsqueda hacia el Microservicio de Búsqueda (o expone un punto de entrada unificado con validación de tokens, límites de tráfico y correlation_id).
 
@@ -71,7 +71,7 @@ Decisión acordada por el equipo (2026-11-08): se elige **Kong Gateway** (en mod
 
 ## Referencias
 
-- [Diagrama de la fase 2 del PO](diagrams/phase-2.png) — gateway enrutando tráfico externo entre el monolito y los servicios nuevos.
+- [Diagrama de la fase 2 del PO](diagrams/historicos/phase-2.png) — gateway enrutando tráfico externo entre el monolito y los servicios nuevos.
 - [Flujos de interacción del Laboratorio E.5](orquestacion-coreografia-flujos.md) — sección 3, subida al sistema modernizado.
 - [Evaluación de tecnologías pendientes](evaluacion-tecnologias-pendientes.md) — opción D de traducción en gateway, descartada.
 - [Modelo de autenticación del servicio OCR](modelo-autenticacion-ocr.md) — validación de tokens por alcance.

@@ -15,7 +15,7 @@ La revisión solo considera cambios motivados por el análisis 12FA. El C2 ya ha
 
 ### 1.1 C1 (Contexto): sin cambios, decisión justificada
 
-Diagrama: [`diagrams/c1-contexto.png`](diagrams/c1-contexto.png) (fuente [`diagrams/c1-contexto.puml`](diagrams/c1-contexto.puml)).
+Diagrama: [`diagrams/historicos/c1-contexto.png`](diagrams/historicos/c1-contexto.png) (fuente [`diagrams/historicos/c1-contexto.puml`](diagrams/historicos/c1-contexto.puml)).
 
 Decisión: el C1 no se modifica.
 
@@ -31,7 +31,7 @@ Observación fuera del alcance 12FA: el C1 representa los microservicios OCR y b
 
 ### 1.2 C2 (Contenedores): cambios aplicados
 
-Diagrama actualizado: [`diagrams/containers-diagram.png`](diagrams/containers-diagram.png) (fuente [`diagrams/plantuml_export.puml`](diagrams/plantuml_export.puml)).
+Diagrama actualizado: [`diagrams/historicos/containers-diagram.png`](diagrams/historicos/containers-diagram.png) (fuente [`diagrams/historicos/plantuml_export.puml`](diagrams/historicos/plantuml_export.puml)).
 
 Convención de resaltado en el diagrama:
 
@@ -72,10 +72,10 @@ Se incluyen los contenedores donde la Fase 1 tiene código propio o decisiones d
 
 | Contenedor | ¿En C3? | Patrón o decisión que muestra |
 | --- | --- | --- |
-| Plugin parser + ACL | Sí — `diagrams/C3-1.png` | Capa anticorrupción: traduce entre el modelo del legado y el contrato del servicio, y convierte una llamada síncrona del legado en un trabajo asíncrono. |
-| OCR API | Sí — `diagrams/C3-2.png` | Arquitectura limpia y claim check: el archivo va a almacenamiento de objetos y solo viaja una referencia. |
-| OCR Worker | Parcial — dominio compartido en `diagrams/C3-4.png` | Consumidor idempotente con ack manual, reintentos, DLX y DLQ; motor intercambiable detrás de un puerto. Ver brecha B1 en la sección 6. |
-| PostgreSQL OCR | Sí — `diagrams/db-schema.png` | Base propia del servicio, con la tabla que garantiza la idempotencia. |
+| Plugin parser + ACL | Sí — `diagrams/historicos/C3-1.png` | Capa anticorrupción: traduce entre el modelo del legado y el contrato del servicio, y convierte una llamada síncrona del legado en un trabajo asíncrono. |
+| OCR API | Sí — `diagrams/historicos/C3-2.png` | Arquitectura limpia y claim check: el archivo va a almacenamiento de objetos y solo viaja una referencia. |
+| OCR Worker | Parcial — dominio compartido en `diagrams/historicos/C3-4.png` | Consumidor idempotente con ack manual, reintentos, DLX y DLQ; motor intercambiable detrás de un puerto. Ver brecha B1 en la sección 6. |
+| PostgreSQL OCR | Sí — `diagrams/historicos/db-schema.png` | Base propia del servicio, con la tabla que garantiza la idempotencia. |
 | Frontend Angular | No | Es el del monolito y no cambia en la Fase 1. |
 | RabbitMQ y S3/MinIO | No | Infraestructura sin código propio; ya figuran en el C2. |
 | Search | No | Se extrae en la fase 2; en la Fase 1 sigue dentro del monolito. |
@@ -103,7 +103,7 @@ Las decisiones del worker (consumidor, prefetch, ack, reintentos, apagado ordena
 
 ## 3. C3-1 — Plugin parser y Capa Anticorrupción (ACL)
 
-Diagrama: [`diagrams/C3-1.png`](diagrams/C3-1.png).
+Diagrama: [`diagrams/historicos/C3-1.png`](diagrams/historicos/C3-1.png).
 
 Componentes del flujo:
 
@@ -144,9 +144,9 @@ Esta frontera queda aceptada en ADR-0007: el código definitivo de la ACL perten
 
 Diagramas:
 
-- Capas de la API OCR: [`diagrams/C3-2.png`](diagrams/C3-2.png).
-- Dominio y dependencias entre clases (API + worker comparten el dominio): [`diagrams/C3-4.png`](diagrams/C3-4.png).
-- Esquema de persistencia: [`diagrams/db-schema.png`](diagrams/db-schema.png).
+- Capas de la API OCR: [`diagrams/historicos/C3-2.png`](diagrams/historicos/C3-2.png).
+- Dominio y dependencias entre clases (API + worker comparten el dominio): [`diagrams/historicos/C3-4.png`](diagrams/historicos/C3-4.png).
+- Esquema de persistencia: [`diagrams/historicos/db-schema.png`](diagrams/historicos/db-schema.png).
 
 ### 4.1 C3-2: arquitectura limpia de la API
 

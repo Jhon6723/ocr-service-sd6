@@ -38,13 +38,13 @@ add '# Diagramas'
 add ""
 add '## Pipeline CI/CD y despliegue en Azure'
 add ""
-if [ -s "$ROOT/docs/diagrams/cicd-azure-deployment.png" ]; then
-  add '![Pipeline CI/CD multi-repositorio y despliegue inmutable en Azure](docs/diagrams/cicd-azure-deployment.png){width=95%}'
+if [ -s "$ROOT/docs/diagrams/vigentes/cicd-azure-deployment.png" ]; then
+  add '![Pipeline CI/CD multi-repositorio y despliegue inmutable en Azure](docs/diagrams/vigentes/cicd-azure-deployment.png){width=95%}'
 else
-  add '[CAPTURA PENDIENTE: renderizar docs/diagrams/cicd-azure-deployment.png]'
+  add '[CAPTURA PENDIENTE: renderizar docs/diagrams/vigentes/cicd-azure-deployment.png]'
 fi
 add ""
-add 'Fuente PlantUML: `docs/diagrams/cicd-azure-deployment.puml`.'
+add 'Fuente PlantUML: `docs/diagrams/vigentes/cicd-azure-deployment.puml`.'
 add ""
 add '\newgeometry{paperwidth=841.89bp,paperheight=595.28bp,margin=2cm}'
 add '\pdfpagewidth=841.89bp'
@@ -56,10 +56,10 @@ add '\subsection*{Arquitectura de observabilidad}'
 add '\addcontentsline{toc}{subsection}{Arquitectura de observabilidad}'
 add '\begin{figure}[H]'
 add '\centering'
-add '\includegraphics[width=\linewidth]{docs/diagrams/observability-architecture.png}'
+add '\includegraphics[width=\linewidth]{docs/diagrams/vigentes/observability-architecture.png}'
 add '\caption{Logs (Loki), métricas (Prometheus) y trazas (Tempo) convergiendo en Grafana}'
 add '\end{figure}'
-add '\noindent Fuente PlantUML: \texttt{docs/diagrams/observability-architecture.puml}.'
+add '\noindent Fuente PlantUML: \texttt{docs/diagrams/vigentes/observability-architecture.puml}.'
 add '\restoregeometry'
 add '\pdfpagewidth=595.28bp'
 add '\pdfpageheight=841.89bp'

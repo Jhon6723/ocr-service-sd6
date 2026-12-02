@@ -7,10 +7,10 @@ Laboratorio E.5, Actividad 1 — Proyecto Capstone, Desarrollo de Software 6.
 - Profesor Masterclass: Estiven Salinas Chiri
 - Faculty Practitioner: Danny Rodriguez Montecinos
 - Fuentes de los diagramas en `diagrams/`:
-  - Subida al Legacy (estilo Saga): [`diagrams/subida-legacy-saga.puml`](diagrams/subida-legacy-saga.puml) -> [`diagrams/subida-legacy-saga.png`](diagrams/subida-legacy-saga.png)
-  - Subida al Legacy (secuencia): [`diagrams/subida-legacy-secuencia.puml`](diagrams/subida-legacy-secuencia.puml) -> [`diagrams/subida-legacy-secuencia.png`](diagrams/subida-legacy-secuencia.png)
-  - Subida al Modern (estilo Saga): [`diagrams/subida-modern-saga.puml`](diagrams/subida-modern-saga.puml) -> [`diagrams/subida-modern-saga.png`](diagrams/subida-modern-saga.png)
-  - Subida al Modern (secuencia): [`diagrams/subida-modern-secuencia.puml`](diagrams/subida-modern-secuencia.puml) -> [`diagrams/subida-modern-secuencia.png`](diagrams/subida-modern-secuencia.png)
+  - Subida al Legacy (estilo Saga): [`diagrams/historicos/subida-legacy-saga.puml`](diagrams/historicos/subida-legacy-saga.puml) -> [`diagrams/historicos/subida-legacy-saga.png`](diagrams/historicos/subida-legacy-saga.png)
+  - Subida al Legacy (secuencia): [`diagrams/historicos/subida-legacy-secuencia.puml`](diagrams/historicos/subida-legacy-secuencia.puml) -> [`diagrams/historicos/subida-legacy-secuencia.png`](diagrams/historicos/subida-legacy-secuencia.png)
+  - Subida al Modern (estilo Saga): [`diagrams/vigentes/subida-modern-saga.puml`](diagrams/vigentes/subida-modern-saga.puml) -> [`diagrams/vigentes/subida-modern-saga.png`](diagrams/vigentes/subida-modern-saga.png)
+  - Subida al Modern (secuencia): [`diagrams/vigentes/subida-modern-secuencia.puml`](diagrams/vigentes/subida-modern-secuencia.puml) -> [`diagrams/vigentes/subida-modern-secuencia.png`](diagrams/vigentes/subida-modern-secuencia.png)
 - Insumos relacionados: [`arquitectura-c3-fase1.md`](arquitectura-c3-fase1.md), [`poc-acl-registro-decisiones.md`](poc-acl-registro-decisiones.md), [`evaluacion-tecnologias-pendientes.md`](evaluacion-tecnologias-pendientes.md), [`modelo-autenticacion-ocr.md`](modelo-autenticacion-ocr.md), [`decisions.md`](decisions.md) y ADRs [0001](adr/0001-nestjs-node-typescript.md), [0002](adr/0002-postgresql.md), [0005](adr/0005-scribe-js-motor-ocr.md), [0006](adr/0006-rabbitmq.md) y [0008](adr/0008-circuit-breaker-acl.md).
 
 ---
@@ -46,7 +46,7 @@ En la modernización incremental de Paperless-ngx convivimos con dos contextos: 
    - **Por qué se usa este modelo desacoplado:** El reconocimiento óptico con Scribe.js es intensivo en CPU y variable en duración según el número de páginas. Si la API OCR invocara directamente a un worker y esperara su respuesta en memoria, el escalado de la recepción HTTP quedaría atado al escalado del motor OCR. Al comunicarse mediante eventos/mensajes en cola, el productor no conoce a las instancias consumidoras y el pool de workers puede escalar de 1 a N réplicas de forma transparente.
 
 2. **Indexación reactiva en el Microservicio de Búsqueda tras finalizar el OCR (Fase 2)**
-   - **Dónde ocurre:** Entre el Microservicio OCR y el Microservicio de Búsqueda a través del bus de eventos RabbitMQ (ver [`diagrams/phase-2.png`](diagrams/phase-2.png) y alcance de Fase 2 en [ADR-0006](adr/0006-rabbitmq.md)).
+   - **Dónde ocurre:** Entre el Microservicio OCR y el Microservicio de Búsqueda a través del bus de eventos RabbitMQ (ver [`diagrams/historicos/phase-2.png`](diagrams/historicos/phase-2.png) y alcance de Fase 2 en [ADR-0006](adr/0006-rabbitmq.md)).
    - **Cómo funciona:** Cuando el Worker OCR termina de procesar un documento y persiste su resultado, publica un evento de dominio OcrCompleted (con job_id, external_reference, el texto extraído, metadatos y la referencia result_ref) en el exchange Pub/Sub de RabbitMQ. El Microservicio de Búsqueda (Search Pool), suscrito a ese canal mediante su propia cola, reacciona al evento de forma autónoma: transforma el contenido y actualiza su propio almacén e índice de búsqueda sin que el servicio OCR ni el monolito lo llamen por REST para indexar ni bloqueen el flujo de ingesta.
    - **Por qué se usa coreografía:**
      - **Desacoplamiento de dominios:** Al contexto de OCR solo le compete extraer texto y producir el PDF buscable; no es su responsabilidad saber cómo ni cuándo se indexa ese texto para consultas.
@@ -86,17 +86,17 @@ Este escenario corresponde a la **Fase 1 de migración (coexistencia mediante St
 
 ### 2.1 Vista de componentes y canales con pasos numerados (estilo Saga)
 
-![Subida de documento al sistema Legacy — Vista estilo Saga](diagrams/subida-legacy-saga.png)
+![Subida de documento al sistema Legacy — Vista estilo Saga](diagrams/historicos/subida-legacy-saga.png)
 
-- Fuente PlantUML: [`diagrams/subida-legacy-saga.puml`](diagrams/subida-legacy-saga.puml)
-- Imagen renderizada: [`diagrams/subida-legacy-saga.png`](diagrams/subida-legacy-saga.png)
+- Fuente PlantUML: [`diagrams/historicos/subida-legacy-saga.puml`](diagrams/historicos/subida-legacy-saga.puml)
+- Imagen renderizada: [`diagrams/historicos/subida-legacy-saga.png`](diagrams/historicos/subida-legacy-saga.png)
 
 ### 2.2 Diagrama de secuencia completo (Subida al Legacy)
 
-![Subida de documento al sistema Legacy — Diagrama de secuencia](diagrams/subida-legacy-secuencia.png)
+![Subida de documento al sistema Legacy — Diagrama de secuencia](diagrams/historicos/subida-legacy-secuencia.png)
 
-- Fuente PlantUML: [`diagrams/subida-legacy-secuencia.puml`](diagrams/subida-legacy-secuencia.puml)
-- Imagen renderizada: [`diagrams/subida-legacy-secuencia.png`](diagrams/subida-legacy-secuencia.png)
+- Fuente PlantUML: [`diagrams/historicos/subida-legacy-secuencia.puml`](diagrams/historicos/subida-legacy-secuencia.puml)
+- Imagen renderizada: [`diagrams/historicos/subida-legacy-secuencia.png`](diagrams/historicos/subida-legacy-secuencia.png)
 
 ### 2.3 Explicación del flujo y de los actores involucrados
 
@@ -124,17 +124,17 @@ Este escenario corresponde a la **Fase 2 de la arquitectura objetivo** tras desc
 
 ### 3.1 Vista de componentes y canales con pasos numerados (estilo Saga)
 
-![Subida de documento al sistema Modernizado — Vista estilo Saga](diagrams/subida-modern-saga.png)
+![Subida de documento al sistema Modernizado — Vista estilo Saga](diagrams/vigentes/subida-modern-saga.png)
 
-- Fuente PlantUML: [`diagrams/subida-modern-saga.puml`](diagrams/subida-modern-saga.puml)
-- Imagen renderizada: [`diagrams/subida-modern-saga.png`](diagrams/subida-modern-saga.png)
+- Fuente PlantUML: [`diagrams/vigentes/subida-modern-saga.puml`](diagrams/vigentes/subida-modern-saga.puml)
+- Imagen renderizada: [`diagrams/vigentes/subida-modern-saga.png`](diagrams/vigentes/subida-modern-saga.png)
 
 ### 3.2 Diagrama de secuencia completo (Subida al Modern)
 
-![Subida de documento al sistema Modernizado — Diagrama de secuencia](diagrams/subida-modern-secuencia.png)
+![Subida de documento al sistema Modernizado — Diagrama de secuencia](diagrams/vigentes/subida-modern-secuencia.png)
 
-- Fuente PlantUML: [`diagrams/subida-modern-secuencia.puml`](diagrams/subida-modern-secuencia.puml)
-- Imagen renderizada: [`diagrams/subida-modern-secuencia.png`](diagrams/subida-modern-secuencia.png)
+- Fuente PlantUML: [`diagrams/vigentes/subida-modern-secuencia.puml`](diagrams/vigentes/subida-modern-secuencia.puml)
+- Imagen renderizada: [`diagrams/vigentes/subida-modern-secuencia.png`](diagrams/vigentes/subida-modern-secuencia.png)
 
 ### 3.3 Explicación del flujo y de los actores involucrados
 

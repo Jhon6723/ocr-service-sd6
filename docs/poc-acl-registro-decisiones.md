@@ -4,7 +4,7 @@ Laboratorio E.3, Actividad 2 (Tarea 3) — Proyecto Capstone, Desarrollo de Soft
 
 - Fecha: 2026-10-18
 - Código fuente de la PoC: [`../pocs/acl-poc/`](../pocs/acl-poc/)
-- Diagrama C4 Nivel 2 actualizado: [`diagrams/containers-diagram.png`](diagrams/containers-diagram.png) (fuente en [`diagrams/plantuml_export.puml`](diagrams/plantuml_export.puml))
+- Diagrama C4 Nivel 2 actualizado: [`diagrams/historicos/containers-diagram.png`](diagrams/historicos/containers-diagram.png) (fuente en [`diagrams/historicos/plantuml_export.puml`](diagrams/historicos/plantuml_export.puml))
 - Insumos: [`analisis-arquitectura-ocr.md`](analisis-arquitectura-ocr.md), [`evaluacion-tecnologias-pendientes.md`](evaluacion-tecnologias-pendientes.md) (sección 5 y spike 4 de la sección 7) y [`decisions.md`](decisions.md)
 
 ## 1. Decisiones técnicas adoptadas en la PoC
@@ -111,7 +111,7 @@ Pasos siguientes para pasar de la PoC al servicio de Fase 1:
 
 ## 4. Adecuaciones realizadas a la arquitectura después de la PoC
 
-Se actualizó el diagrama C4 Nivel 2 en [`diagrams/plantuml_export.puml`](diagrams/plantuml_export.puml) y [`diagrams/containers-diagram.png`](diagrams/containers-diagram.png) para reflejar los hallazgos de las Actividades 1 y 2 y las decisiones ya aceptadas:
+Se actualizó el diagrama C4 Nivel 2 en [`diagrams/historicos/plantuml_export.puml`](diagrams/historicos/plantuml_export.puml) y [`diagrams/historicos/containers-diagram.png`](diagrams/historicos/containers-diagram.png) para reflejar los hallazgos de las Actividades 1 y 2 y las decisiones ya aceptadas:
 
 - Inclusión explícita de la Capa Anticorrupción (ACL) como contenedor NestJS independiente entre el subsistema legado y el microservicio OCR, eliminando la flecha directa que antes iba del worker de Celery a la API de OCR.
 - Representación del Plugin Parser Delgado dentro del contenedor del worker de Celery (entry point paperless_ngx.parsers) junto con el mecanismo de rollback por score hacia Tesseract local.

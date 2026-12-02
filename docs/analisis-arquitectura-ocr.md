@@ -85,17 +85,17 @@ Document en el monolito: content, permisos, workflows, archivos, indexación
 
 ## 5. Interpretación de los diagramas del PO
 
-![Diagrama de la fase 1 entregado por el PO](../../diagrams/phase-1.png)
+![Diagrama de la fase 1 entregado por el PO](diagrams/historicos/phase-1.png)
 
 - La fase 1 muestra una SPA moderna que envía solicitudes a un balanceador situado frente a un pool de OCR con su propia base de datos, un IAM/IdP central y una capa anticorrupción bidireccional hacia el subsistema legado y su base de datos.
 - Son requisitos conceptuales de integración, no un stack prescrito ni una secuencia completamente definida. El pool significa réplicas de la misma capacidad, no servicios distintos.
 - La fuente no especifica tecnologías concretas.
 
-![Diagrama de la fase 2 entregado por el PO](../../diagrams/phase-2.png)
+![Diagrama de la fase 2 entregado por el PO](diagrams/historicos/phase-2.png)
 
 - La fase 2 añade un gateway, un pool de búsqueda con su propia base de datos y una cola de mensajería entre componentes.
 
-![Organización del equipo propuesta](../../diagrams/team-organization.png)
+![Organización del equipo propuesta](diagrams/historicos/team-organization.png)
 
 - El diagrama distingue a los desarrolladores del rol de SM/tech lead, al Practitioner como PO/asesor/referencia y al profesor como stakeholder. La rotación de roles no aparece en el diagrama; el capstone la valora por separado si el equipo decide adoptarla.
 
@@ -281,7 +281,7 @@ Documentación del capstone:
 
 - [`capstone.md`](./capstone.md) — fases del proyecto (fase 1 en líneas 57-60, fase 2 en líneas 66-69).
 - [`decisions.md`](./decisions.md) — registro de decisiones; ADRs: [`adr/0001-nestjs-node-typescript.md`](adr/0001-nestjs-node-typescript.md), [`adr/0002-postgresql.md`](adr/0002-postgresql.md), [`adr/0003-scrumban.md`](adr/0003-scrumban.md), [`adr/0004-git-flow.md`](adr/0004-git-flow.md).
-- Diagramas del PO: [`phase-1.png`](../../diagrams/phase-1.png), [`phase-2.png`](../../diagrams/phase-2.png), [`team-organization.png`](../../diagrams/team-organization.png).
+- Diagramas del PO: [`phase-1.png`](diagrams/historicos/phase-1.png), [`phase-2.png`](diagrams/historicos/phase-2.png), [`team-organization.png`](diagrams/historicos/team-organization.png).
 
 Copia local de Paperless-ngx (raíz del clon en ../../../paperless-ngx/):
 

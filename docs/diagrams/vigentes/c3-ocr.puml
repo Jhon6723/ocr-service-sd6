@@ -1,0 +1,76 @@
+@startuml
+!include <C4/C4_Component>
+
+UpdateElementStyle("external_container", $bgColor="#E5E7EB", $fontColor="#111827", $borderColor="#6B7280")
+
+LAYOUT_TOP_DOWN()
+skinparam dpi 140
+skinparam wrapWidth 205
+skinparam maxMessageSize 160
+
+title C4 Nivel 3 — Componentes del Microservicio OCR (repo ocr-service)\nClean Architecture de 4 capas: API (:3001), Outbox Relay (:9464), Worker Scribe.js (:9465) y Admin CLI
+
+Container_Ext(acl, "ACL Service", "NestJS (:3000)", "Crea jobs y consulta estado/resultado con JWT scope ocr.")
+Container_Ext(keycloak, "Keycloak IdP", "OIDC / JWKS", "Claves públicas RS256 del realm paperless-ocr.")
+ContainerDb_Ext(postgres, "PostgreSQL OCR", "PostgreSQL 16", "Tablas ocr_job, outbox_message y processed_message.")
+ContainerDb_Ext(s3, "Object Storage S3 / MinIO", "Bucket ocr-artifacts", "Entradas inbox/ y salidas outputs/{job_id}/archive.pdf.")
+ContainerQueue_Ext(rabbitmq, "RabbitMQ", "Quorum Queues + DLX", "Exchanges ocr.jobs y ocr.events; colas ocr.jobs.queue, retry (5s) y ocr.jobs.dlq.")
+Container_Ext(searchApi, "Search API", "NestJS (:3000)", "Recibe reconciliación administrativa (scope search:admin).")
+
+Container_Boundary(ocr, "Microservicio OCR — NestJS / TypeScript (repo ocr-service)") {
+
+    Boundary(pLayer, "Capa Presentation y Entrypoints de Proceso") {
+        Component(jobsCtrl, "JobsController + JwtScopeGuard", "HTTP API (:3001)", "POST /v1/ocr/jobs (202), GET /{id} y GET /{id}/result. Exige scope ocr y mapea DEAD_LETTERED -> FAILED.")
+        Component(healthCtrl, "HealthController", "HTTP API (:3001)", "GET /health/live y GET /health/ready (verifica S3 HeadBucket).")
+        Component(workerConsumer, "AmqpJobConsumer", "Entrypoint ocr-worker (:9465)", "Consume ocr.jobs.queue (prefetch=1), extrae traceparent W3C de headers AMQP y hace ACK manual tras commit.")
+        Component(relayEntry, "RelayRunner + AdminCli", "Entrypoint ocr-relay (:9464) / CLI", "Bucle de publicación del outbox; comandos one-off stale-jobs, list-dlq, redrive-dlq y reconcile-search.")
+    }
+
+    Boundary(aLayer, "Capa Application (Casos de Uso y Servicios)") {
+        Component(createUc, "CreateJobUseCase", "Use Case", "Registra un nuevo OcrJob en QUEUED junto con el mensaje JobQueued para el outbox.")
+        Component(queryUc, "GetJobStatusUseCase + GetJobResultUseCase", "Use Cases", "Consultan estado actual y resultado listo (409 RESULT_NOT_READY / RESULT_NOT_AVAILABLE si no procede).")
+        Component(processUc, "ProcessJobUseCase", "Use Case", "Descarga binario de S3, invoca OcrEngine, sube archive.pdf y guarda resultado + evento OcrCompleted enriquecido (ADR-0015).")
+        Component(outboxRelay, "OutboxRelay", "Application Service", "Toma lotes pendientes de outbox_message y los publica en RabbitMQ preservando correlation_id y traceparent.")
+    }
+
+    Boundary(dLayer, "Capa Domain (Pura, sin dependencias de framework)") {
+        Component(domainModel, "OcrJob + OcrJobResult + Enums", "Entidades y Máquina de Estados", "Estados PENDING, QUEUED, PROCESSING, SUCCEEDED, FAILED, DEAD_LETTERED y los 7 códigos OcrErrorCode.")
+        Component(ports, "Puertos del Dominio", "Interfaces", "JobRepository, OutboxStore, ArtifactStorage, OcrEngine y JobPublisher.")
+    }
+
+    Boundary(iLayer, "Capa Infrastructure (Adaptadores)") {
+        Component(pgRepo, "PostgresJobRepository + PostgresOutboxStore", "TypeORM PostgreSQL", "Transacciones atómicas (job + outbox_message + processed_message) y bloqueo FOR UPDATE SKIP LOCKED.")
+        Component(s3Adapter, "S3ArtifactStorage", "AWS SDK S3", "Lectura de inbox/ y escritura de outputs/{job_id}/archive.pdf.")
+        Component(scribeEngine, "ScribeOcrEngine + scribe-runner.mjs", "Child Process Node ESM + WASM", "Aísla scribe.js-ocr@0.16.1 (timeout 120 s), detecta /Encrypt y magic bytes (PDF/PNG/JPEG) y mide duración OTel.")
+        Component(amqpPub, "AmqpJobPublisher + AmqpConnection", "amqplib", "Declara topología durable, publica con publisher confirms y reconecta con backoff exponencial (#59).")
+    }
+}
+
+Rel(acl, jobsCtrl, "POST / GET /v1/ocr/jobs*", "HTTP + JWT (scope ocr)")
+Rel(jobsCtrl, keycloak, "Valida firma RS256", "JWKS HTTP")
+Rel(jobsCtrl, createUc, "Crea job")
+Rel(jobsCtrl, queryUc, "Consulta estado / resultado")
+Rel(workerConsumer, processUc, "Procesa mensaje JobQueued")
+Rel(relayEntry, outboxRelay, "Ejecuta ciclo de despacho")
+Rel(relayEntry, searchApi, "Reconcilia ventana (reconcile-search)", "HTTP + JWT (scope search:admin)")
+
+Rel(createUc, domainModel, "Instancia y transiciona")
+Rel(processUc, domainModel, "Marca PROCESSING / SUCCEEDED / FAILED")
+Rel(createUc, ports, "Persiste job + outbox")
+Rel(queryUc, ports, "Lee job / resultado")
+Rel(processUc, ports, "Usa Storage, Engine y Repository")
+Rel(outboxRelay, ports, "Usa OutboxStore y JobPublisher")
+
+Rel_U(pgRepo, ports, "Implementa JobRepository y OutboxStore")
+Rel_U(s3Adapter, ports, "Implementa ArtifactStorage")
+Rel_U(scribeEngine, ports, "Implementa OcrEngine")
+Rel_U(amqpPub, ports, "Implementa JobPublisher")
+
+Rel(pgRepo, postgres, "SQL transaccional", "TCP :5432")
+Rel(s3Adapter, s3, "GetObject / PutObject / HeadBucket", "S3 API")
+Rel(healthCtrl, s3Adapter, "Verifica readiness")
+Rel(amqpPub, rabbitmq, "Publica JobQueued y OcrCompleted", "AMQP :5672")
+Rel(rabbitmq, workerConsumer, "Entrega ocr.jobs.queue", "AMQP :5672")
+
+SHOW_LEGEND()
+@enduml

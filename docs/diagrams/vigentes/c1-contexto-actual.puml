@@ -1,0 +1,32 @@
+@startuml
+!include <C4/C4_Context>
+
+LAYOUT_LEFT_RIGHT()
+skinparam dpi 150
+skinparam wrapWidth 220
+skinparam maxMessageSize 180
+
+title C4 Nivel 1 — Diagrama de Contexto del Sistema (Estado Final Desplegado)\nModernización de Paperless-ngx mediante Strangler Fig (Fases 1, 2 y Despliegue en Azure)
+
+Person(usuario, "Usuario final", "Sube y gestiona documentos en la SPA de Paperless-ngx y consulta en /search-ui (modos léxico, semántico e híbrido).")
+Person(admin, "Administrador", "Gestiona usuarios, grupos, permisos documentales (django-guardian), tipos y flujos de trabajo.")
+Person(operador, "Operador / Equipo SRE", "Ejecuta despliegues inmutables por digest, consulta telemetría por túnel SSH y opera DLQ/reconciliación.")
+
+System(sistema, "Sistema de Gestión Documental Modernizado", "Ecosistema híbrido en contenedores sobre Azure VM: Paperless-ngx + Plugin delgado, ACL, Microservicio OCR (Scribe.js), Microservicio de Búsqueda (Elasticsearch + ONNX), Mini UI (/search-ui), Caddy TLS + Kong, Keycloak IdP y pila LGTM (Loki, Grafana, Tempo, Prometheus).")
+
+System_Ext(letsencrypt, "Let's Encrypt (ACME)", "Autoridad certificadora pública que emite y renueva automáticamente el certificado TLS del dominio cloudapp.azure.com.")
+System_Ext(gitlab, "GitLab CI + Container Registry", "Construye, ejecuta pruebas de contrato/smoke bloqueantes en los 5 repositorios y publica imágenes inmutables por digest SHA-256.")
+System_Ext(hf, "Hugging Face Hub", "Repositorio externo desde el que se descarga en el primer arranque el modelo ONNX intfloat/multilingual-e5-small (luego cacheado en volumen local).")
+System_Ext(correo, "Servidor SMTP / Correo", "Canal opcional de ingesta y notificaciones configurado sobre el subsistema legado.")
+
+Rel(usuario, sistema, "Sube documentos (/) y ejecuta búsquedas y sugerencias (/search-ui, /v1/search) con login OIDC PKCE", "HTTPS :443")
+Rel(admin, sistema, "Administra catálogo documental, identidades y permisos", "HTTPS :443")
+Rel(operador, sistema, "Despliega (deploy.sh) y consulta Grafana, Prometheus y Loki por loopback", "SSH :22 / Túnel SSH")
+
+Rel(sistema, letsencrypt, "Solicita y renueva certificado TLS (HTTP-01 challenge)", "ACME / HTTP :80")
+Rel(sistema, gitlab, "Descarga imágenes verificadas por digest con Deploy Token read_registry", "HTTPS / Docker Registry API")
+Rel(sistema, hf, "Descarga inicial de pesos ONNX del modelo de embeddings (cache hf-cache)", "HTTPS")
+Rel(sistema, correo, "Consume adjuntos o envía notificaciones documentales", "IMAP / SMTP")
+
+SHOW_LEGEND()
+@enduml

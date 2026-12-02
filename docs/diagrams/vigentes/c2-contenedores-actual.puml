@@ -1,0 +1,137 @@
+@startuml
+!include <C4/C4_Container>
+
+LAYOUT_TOP_DOWN()
+
+title C4 Nivel 2 - Contenedores (código final)
+
+AddElementTag("impl", $bgColor="#C8E6C9", $fontColor="#0B3D0B", $borderColor="#1B5E20", $legendText="Implementado en repositorio")
+AddElementTag("proto", $bgColor="#BBDEFB", $fontColor="#0D2A4A", $borderColor="#1565C0", $legendText="Definido como prototipo (prototype/ o docker-compose.prod.yml)")
+AddRelTag("relImpl", $lineColor="#1B5E20", $legendText="Flujo principal")
+AddRelTag("relFallback", $lineColor="#E65100", $lineStyle=DashedLine(), $legendText="Camino legado (fallback ante fallos)")
+AddRelTag("relProto", $lineColor="#1565C0", $lineStyle=DottedLine(), $legendText="Operación, borde TLS y observabilidad")
+
+Person(usuario, "Usuario final", "Carga y busca documentos.")
+Person(admin, "Administrador", "Administra Paperless-ngx, opera los comandos admin y consulta Grafana por túnel SSH.")
+
+System_Ext(gitlab, "GitLab CI + Container Registry", "Pipeline build -> test -> deploy en los cinco repos; promueve por digest la misma imagen verificada. deploy.sh despliega docker-compose.prod.yml en la VM de Azure (ADR-0018).", $tags="impl")
+System_Ext(hf, "Hugging Face Hub", "Publica el modelo intfloat/multilingual-e5-small (ADR-0016). Se descarga una sola vez, en el primer arranque.", $tags="impl")
+
+System_Boundary(sistema, "Sistema de gestión documental — Paperless-ngx y modernización") {
+
+    Container(caddy, "Caddy (borde TLS)", "Caddy 2.8.4 — puertos 80 y 443, solo en docker-compose.prod.yml", "Único servicio expuesto a Internet. Certificado Let's Encrypt automático. /auth* va a Keycloak y todo lo demás a Kong.", $tags="proto")
+    Container(kong, "Kong Gateway", "Kong 3.9.4 DB-less, gateway/kong.yml — :8000, Admin solo 127.0.0.1:8003", "Router puro: /v1/search, /v1/suggest y /v1/health* a Búsqueda; /search-ui a la mini UI; todo lo demás a Paperless. Políticas: correlation-id, límite de 20 MiB, rate limiting 10 req/min en Búsqueda, cors y health checks.", $tags="impl")
+    Container(keycloak, "Keycloak (IdP)", "Keycloak 26.8.2, realm paperless-ocr (realm-export.json); bajo /auth en producción", "Clientes: paperless-plugin (scope acl), acl-service (scope ocr), search-service (scope search) y search-ui (PKCE). Guarda los usuarios y contraseñas de la mini UI con los atributos paperless_user_id y paperless_groups, que sus mappers convierten en los claims user_id y groups.", $tags="impl")
+
+    Boundary(legado, "Subsistema legado — repo paperless-legacy") {
+        Container(spa, "Frontend SPA", "Angular", "Existente; no se reescribió.", $tags="impl")
+        Container(monolito, "Webserver Paperless-ngx", "Django / DRF — imagen capstone/paperless-ngx-acl, base 3.2.1 fijada por digest", "Gestión documental, permisos y workflows. PAPERLESS_REMOTE_OCR_MODE=always. Encola consume_file en el broker y sirve la SPA y la API.", $tags="impl")
+        Container(celery, "Worker Celery + plugin AclOcrParser", "Python — entry point paperless_ngx.parsers, versión 0.4.0", "Delega el OCR: POST /acl/v1/parse con token OAuth2, x-correlation-id, metadatos y permisos. Palanca Strangler Fig: PAPERLESS_ACL_SCORE (20; 0 u off lo desactiva) y PAPERLESS_ACL_URL. Si la ACL falla por infraestructura y PAPERLESS_ACL_FALLBACK está activo, ejecuta el parser nativo, escribe un marcador por checksum y el documento queda como procesado por el camino legado. Al terminar el consumo, la señal document_consumption_finished encola el evento OcrCompleted del camino legado en el outbox de archivos. Emite trazas OTLP.", $tags="impl")
+        Container(ocrEvents, "Publicador de eventos legados", "Python — misma imagen, python -m paperless_acl_parser.events (servicio paperless-ocr-events)", "Drena el outbox en disco ocr-event-outbox y publica OcrCompleted (source paperless-legacy, job_id legacy-<id>) en ocr.events con confirmación y reintento con backoff.", $tags="impl")
+        ContainerQueue(brokerLegado, "Broker del legado", "Valkey 9", "Cola de tareas Celery.", $tags="impl")
+        ContainerDb(dbLegado, "Base de datos del legado", "PostgreSQL 16", "Documentos, usuarios y permisos.", $tags="impl")
+        ContainerDb(archivosLegado, "Volúmenes del legado", "Docker volumes", "Originales, archive.pdf, miniaturas, marcadores del fallback y el outbox de eventos legados.", $tags="impl")
+    }
+
+    Container(acl, "Capa Anticorrupción (ACL)", "NestJS / Node 22 — repo acl-service, POST /acl/v1/parse", "Valida JWT (scope acl, JWKS), sube el binario a S3 (claim check), crea el job y hace polling dentro de ACL_TIMEOUT_MS. Circuit breaker opossum por dependencia (OCR API y S3), token saliente OAuth2, health live/ready, /metrics y trazas.", $tags="impl")
+
+    Boundary(ocr, "Microservicio OCR — repo ocr-service") {
+        Container(ocrApi, "API OCR", "NestJS 11 — start:api", "POST /v1/ocr/jobs (202), GET /jobs/{id} y /result, health live/ready. JwtScopeGuard con scope ocr. Crea el job y su outbox en una transacción. /metrics y trazas.", $tags="impl")
+        Container(ocrRelay, "Relay del outbox", "NestJS — start:relay", "Lee outbox_message de PostgreSQL por polling y publica JobQueued y OcrCompleted en RabbitMQ con reintentos.", $tags="impl")
+        Container(ocrWorker, "Worker OCR", "NestJS — start:worker; escalable", "Consume ocr.jobs.queue (prefetch 1), ProcessJobUseCase, motor ScribeOcrEngine en proceso hijo, idempotencia con processed_message. Retry y DLQ.", $tags="impl")
+        Container(ocrAdmin, "Comandos administrativos OCR", "NestJS — npm run admin", "stale-jobs, list-dlq, redrive-dlq, reemit-search-events y reconcile-search.", $tags="impl")
+        Container(ocrMigrate, "Migraciones OCR", "TypeORM — job ocr-migrate", "Crea ocr_job, outbox_message y processed_message.", $tags="impl")
+        ContainerDb(dbOcr, "Base de datos OCR", "PostgreSQL 16.10", "ocr_job, outbox_message y processed_message.", $tags="impl")
+    }
+
+    ContainerQueue(rabbit, "RabbitMQ", "RabbitMQ 3.13.7 — quorum queues, plugin Prometheus :15692", "Exchanges ocr.jobs y ocr.events; colas ocr.jobs.queue, retry (TTL 5 s) y DLQ; routing ocr.job.queued.v1 y ocr.completed.v1.", $tags="impl")
+    ContainerDb(s3, "Object storage S3-compatible", "MinIO RELEASE.2025-10-15 (bucket ocr-artifacts, creado por minio-init)", "Claves inbox/{uuid}-{filename} y outputs/{job_id}/archive.pdf.", $tags="impl")
+
+    Boundary(search, "Microservicio de Búsqueda — repo search-service") {
+        Container(searchApi, "API de Búsqueda", "NestJS — start:api", "GET /v1/search (fulltext, semantic, hybrid) y /v1/suggest con scope search; POST /v1/events/ocr-completed y /v1/admin/indexed-documents con scope search:admin. Filtro de permisos ADR-0015, política restricted por defecto. Para semantic e hybrid genera el embedding de la consulta (query:) en el mismo proceso. /metrics y trazas.", $tags="impl")
+        Container(searchIndexer, "Indexador", "NestJS — start:indexer", "Consume search.indexing, valida el cuerpo ADR-0015 (de OCR y del camino legado), upsert idempotente en Elasticsearch, retry y DLQ. Genera el embedding del documento (passage:, 384 dimensiones) con el modelo de Hugging Face, en CPU. /metrics y trazas.", $tags="impl")
+        Container(searchAdmin, "Comandos administrativos de Búsqueda", "NestJS — npm run admin", "list-dlq y redrive-dlq de search.indexing.dlq.", $tags="impl")
+        ContainerDb(es, "Elasticsearch", "Elasticsearch 8.15.0", "Índice paperless_documents_v2 (analizador español y dense_vector de 384 dimensiones, coseno para knn) y el índice de eventos procesados.", $tags="impl")
+        ContainerDb(hfCache, "Caché del modelo de embeddings", "Volumen Docker hf-cache", "Modelo descargado, unos 470 MB; evita bajarlo en cada arranque.", $tags="impl")
+    }
+
+    Container(searchui, "Mini UI de búsqueda", "Next.js, node:22-alpine standalone, basePath /search-ui — repo search-front-end", "Solo lectura: autocompletado, paginación y modos texto completo, semántico e híbrido. Login OIDC Authorization Code + PKCE S256 con el cliente público search-ui (scope search, audiencia search-api); consulta por el mismo origen vía Kong. Token manual solo para desarrollo, apagado por defecto.", $tags="impl")
+
+    Boundary(obs, "Observabilidad — prototype/observability (Laboratorio E.9)") {
+        Container(promtail, "Promtail", "Promtail 3.6.0", "Descubre los contenedores de capstone-network por la API de Docker y envía sus logs JSON, con correlation_id, job_id y trace_id.", $tags="proto")
+        Container(loki, "Loki", "Loki 3.6.0", "Almacén de logs.", $tags="proto")
+        Container(prometheus, "Prometheus", "Prometheus 3.6.0", "Raspa /metrics de ocr-api, ocr-relay, ocr-worker, acl, search-api y search-indexer, además de RabbitMQ, cAdvisor y node-exporter.", $tags="proto")
+        Container(tempo, "Tempo", "Tempo 2.9.1 — OTLP 4317/4318", "Almacén de trazas distribuidas.", $tags="proto")
+        Container(grafana, "Grafana", "Grafana 12.4.0 — 127.0.0.1:3030", "Datasources aprovisionados (Loki, Prometheus, Tempo) y dashboard OCR y Search.", $tags="proto")
+        Container(cadvisor, "cAdvisor y node-exporter", "cAdvisor 0.55.1, node-exporter 1.10.0", "Métricas de contenedores y del host.", $tags="proto")
+    }
+}
+
+Rel(usuario, caddy, "Usa el sistema", "HTTPS :443", $tags="relProto")
+Rel(admin, caddy, "Administra Paperless-ngx", "HTTPS :443", $tags="relProto")
+Rel(caddy, keycloak, "Enruta /auth*", "HTTP", $tags="relProto")
+Rel(caddy, kong, "Enruta todo lo demás", "HTTP", $tags="relProto")
+Rel(kong, monolito, "Enruta la SPA y la API de Paperless (catch-all)", "HTTP", $tags="relImpl")
+Rel(kong, searchApi, "Enruta /v1/search, /v1/suggest, /v1/health*", "HTTP", $tags="relImpl")
+Rel(kong, searchui, "Enruta /search-ui", "HTTP", $tags="relImpl")
+Rel(searchui, searchApi, "Consulta con el token del usuario", "HTTP + JWT", $tags="relImpl")
+
+Rel(spa, monolito, "Carga, consulta y administra", "HTTP API", $tags="relImpl")
+Rel(monolito, dbLegado, "Lee y escribe", "SQL", $tags="relImpl")
+Rel(monolito, archivosLegado, "Lee documentos y miniaturas", "Filesystem", $tags="relImpl")
+Rel(monolito, brokerLegado, "Encola consume_file", "Protocolo Redis", $tags="relImpl")
+Rel(brokerLegado, celery, "Entrega tareas", "Protocolo Redis", $tags="relImpl")
+Rel(celery, dbLegado, "Persiste contenido y metadatos", "SQL", $tags="relImpl")
+Rel(celery, archivosLegado, "Guarda archive.pdf y marcadores del fallback", "Filesystem", $tags="relImpl")
+Rel(celery, archivosLegado, "Encola el evento OcrCompleted del camino legado", "Filesystem (ocr-event-outbox)", $tags="relFallback")
+Rel(gitlab, monolito, "Publica la imagen por digest", "Docker Registry", $tags="relImpl")
+
+Rel(celery, acl, "1. POST /acl/v1/parse con correlation_id, metadatos y permisos", "HTTP/JSON + JWT (scope acl)", $tags="relImpl")
+Rel(acl, s3, "2. Sube inbox/ y lee outputs/ del resultado", "S3 API", $tags="relImpl")
+Rel(acl, ocrApi, "3. POST /v1/ocr/jobs, polling del estado y GET /result", "HTTP/JSON + JWT (scope ocr)", $tags="relImpl")
+
+Rel(ocrEvents, archivosLegado, "Lee y borra eventos del outbox", "Filesystem", $tags="relFallback")
+Rel(ocrEvents, rabbit, "Publica OcrCompleted con confirmación", "AMQP 0-9-1", $tags="relFallback")
+
+Rel(ocrApi, dbOcr, "Escribe job + outbox y consulta estado", "SQL (TypeORM)", $tags="relImpl")
+Rel(ocrMigrate, dbOcr, "Aplica migraciones", "SQL", $tags="relImpl")
+Rel(ocrRelay, dbOcr, "Lee y marca outbox_message", "SQL", $tags="relImpl")
+Rel(ocrRelay, rabbit, "Publica JobQueued y OcrCompleted", "AMQP 0-9-1", $tags="relImpl")
+Rel(rabbit, ocrWorker, "Entrega jobs, ack manual", "AMQP 0-9-1", $tags="relImpl")
+Rel(ocrWorker, dbOcr, "Actualiza el job y escribe OcrCompleted en el outbox", "SQL", $tags="relImpl")
+Rel(ocrWorker, s3, "Lee la entrada y escribe archive.pdf", "S3 API", $tags="relImpl")
+Rel(ocrAdmin, dbOcr, "Lista jobs atascados y reconstruye eventos", "SQL", $tags="relImpl")
+Rel(ocrAdmin, rabbit, "Inspecciona y reencola la DLQ", "AMQP 0-9-1", $tags="relImpl")
+Rel(ocrAdmin, searchApi, "reemit-search-events y reconcile-search", "HTTP + JWT (search:admin)", $tags="relImpl")
+
+Rel(rabbit, searchIndexer, "Entrega OcrCompleted (search.indexing)", "AMQP 0-9-1", $tags="relImpl")
+Rel(searchIndexer, es, "Upsert idempotente", "HTTP", $tags="relImpl")
+Rel(searchApi, es, "Búsqueda, sugerencias y estado", "HTTP", $tags="relImpl")
+Rel(searchIndexer, hfCache, "Carga el modelo y embebe cada documento (passage:)", "Transformers.js en proceso", $tags="relImpl")
+Rel(searchApi, hfCache, "Carga el modelo y embebe la consulta (query:)", "Transformers.js en proceso", $tags="relImpl")
+Rel(hfCache, hf, "Descarga el modelo la primera vez", "HTTPS", $tags="relImpl")
+Rel(searchAdmin, rabbit, "Inspecciona y reencola la DLQ", "AMQP 0-9-1", $tags="relImpl")
+
+Rel(celery, keycloak, "Token client credentials (scope acl)", "OAuth2", $tags="relImpl")
+Rel(acl, keycloak, "Token saliente (scope ocr); valida entrantes", "OAuth2 / JWKS", $tags="relImpl")
+Rel(ocrApi, keycloak, "Valida token y scope", "JWKS", $tags="relImpl")
+Rel(searchApi, keycloak, "Valida token y scope", "JWKS", $tags="relImpl")
+Rel(searchui, keycloak, "Redirige al login; las credenciales se validan en Keycloak", "OIDC + PKCE", $tags="relImpl")
+
+Rel(promtail, loki, "Envía los logs", "HTTP", $tags="relProto")
+Rel(prometheus, acl, "Raspa /metrics", "HTTP", $tags="relProto")
+Rel(prometheus, ocrApi, "Raspa /metrics (también relay y worker)", "HTTP", $tags="relProto")
+Rel(prometheus, searchApi, "Raspa /metrics (también el indexador)", "HTTP", $tags="relProto")
+Rel(prometheus, rabbit, "Raspa el plugin :15692", "HTTP", $tags="relProto")
+Rel(cadvisor, prometheus, "Expone métricas de contenedores y host", "HTTP", $tags="relProto")
+Rel(celery, tempo, "Trazas OTLP", "HTTP :4318", $tags="relProto")
+Rel(acl, tempo, "Trazas OTLP", "HTTP :4318", $tags="relProto")
+Rel(ocrApi, tempo, "Trazas OTLP (también relay y worker)", "HTTP :4318", $tags="relProto")
+Rel(searchApi, tempo, "Trazas OTLP (también el indexador)", "HTTP :4318", $tags="relProto")
+Rel(grafana, loki, "Consulta logs", "HTTP", $tags="relProto")
+Rel(grafana, prometheus, "Consulta métricas", "HTTP", $tags="relProto")
+Rel(grafana, tempo, "Consulta trazas", "HTTP", $tags="relProto")
+Rel(admin, grafana, "Consulta dashboards por túnel SSH", "HTTP 127.0.0.1:3030", $tags="relProto")
+
+SHOW_LEGEND()
+@enduml

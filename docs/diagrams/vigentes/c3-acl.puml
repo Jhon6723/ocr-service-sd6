@@ -1,0 +1,58 @@
+@startuml
+!include <C4/C4_Component>
+
+UpdateElementStyle("external_container", $bgColor="#E5E7EB", $fontColor="#111827", $borderColor="#6B7280")
+
+LAYOUT_TOP_DOWN()
+skinparam dpi 145
+skinparam wrapWidth 210
+skinparam maxMessageSize 165
+
+title C4 Nivel 3 — Componentes de la Capa Anticorrupción (repo acl-service)\nAislamiento de contrato (ADR-0007), Claim Check S3 (ADR-0009), Circuit Breakers (ADR-0008) y OAuth2 (ADR-0012)
+
+Container_Ext(plugin, "Plugin AclOcrParser", "Python / Celery (paperless-legacy)", "Invoca POST /acl/v1/parse de forma síncrona; cae al parser nativo ante 503/504 o fallo de red.")
+Container_Ext(keycloak, "Keycloak IdP", "OIDC / OAuth2 (/auth)", "Publica JWKS RS256 y emite tokens Client Credentials (scope ocr).")
+ContainerDb_Ext(s3, "Object Storage S3 / MinIO", "Bucket ocr-artifacts", "Almacena entradas inbox/{uuid}-{file} y resultados outputs/{job_id}/archive.pdf.")
+Container_Ext(ocrApi, "OCR API", "NestJS (:3001)", "Contrato asíncrono /v1/ocr/jobs (POST 202, GET estado, GET resultado).")
+Container_Ext(obs, "Prometheus + Tempo + Loki", "Stack Observabilidad", "Scrapea /metrics, recibe spans OTLP y recolecta logs JSON.")
+
+Container_Boundary(acl, "ACL Service — NestJS / TypeScript (:3000)") {
+
+    Component(controller, "AclController", "Presentation — POST /acl/v1/parse", "Fachada HTTP síncrona: recibe documento en base64, opciones y bloque metadata/permissions (ADR-0015).")
+    Component(guard, "AclScopeGuard", "Presentation — Guard JWT RS256", "Verifica firma JWKS, issuer, audience acl-api y alcance acl.")
+    Component(health, "HealthController + OcrApiProbe", "Presentation — /health/live y /health/ready", "Liveness sin dependencias remotas; readiness sondea conectividad hacia OCR_API_URL.")
+
+    Component(aclService, "AclService", "Application — Orquestador", "Coordina validación, subida Claim Check, creación del job, polling acotado, descarga de archive.pdf y traducción de salida.")
+    Component(validator, "RequestValidator", "Application", "Valida esquema de entrada, base64, tipos MIME admitidos y tamaño máximo OCR_MAX_FILE_BYTES (20 MiB).")
+    Component(optTranslator, "OptionsTranslator", "Application", "Traduce opciones del legado al contrato OCR v1 y reenvía metadata de forma opaca.")
+    Component(poller, "ResultPoller", "Application", "Ejecuta polling acotado cada ACL_POLL_INTERVAL_MS dentro del presupuesto total ACL_TIMEOUT_MS.")
+    Component(resTranslator, "ResultTranslator", "Application", "Traduce texto, páginas y warnings al formato del plugin; mapea archive.pdf vacío (0 bytes) a archive_base64: null.")
+
+    Component(cbStorage, "CircuitBreakerArtifactStorage + S3ArtifactStorage", "Infrastructure — opossum + AWS SDK S3", "Breaker dedicado para almacenamiento: falla rápido con ENGINE_UNAVAILABLE (503) cuando S3/MinIO se degrada.")
+    Component(cbOcrClient, "CircuitBreakerOcrApiClient + OcrHttpClient", "Infrastructure — opossum + HTTP Client", "Breaker dedicado hacia OCR API; propaga X-Correlation-ID y traceparent y traduce sobres de error.")
+    Component(tokenProvider, "OAuth2AccessTokenProvider", "Infrastructure — OAuth2 Client", "Obtiene y renueva en memoria tokens Client Credentials con scope ocr antes de expirar.")
+    Component(telemetry, "AclMetrics + AclTracing + JsonLogger", "Infrastructure — prom-client + OTel", "Expone /metrics (acl_parse_results_total, histogramas HTTP), spans OTLP y logs JSON estructurados.")
+}
+
+Rel(plugin, controller, "POST /acl/v1/parse", "HTTP + Bearer JWT (scope acl)")
+Rel(controller, guard, "Autoriza petición")
+Rel(guard, keycloak, "Consulta claves públicas", "JWKS HTTP")
+Rel(controller, aclService, "Invoca caso de parseo")
+
+Rel(aclService, validator, "1. Valida payload y límite de bytes")
+Rel(aclService, cbStorage, "2. Sube entrada y 6. descarga archive.pdf")
+Rel(aclService, optTranslator, "3. Traduce opciones + metadata")
+Rel(aclService, cbOcrClient, "4. Crea job (POST /v1/ocr/jobs)")
+Rel(aclService, poller, "5. Espera estado terminal")
+Rel(poller, cbOcrClient, "GET /v1/ocr/jobs/{id} y /{id}/result")
+Rel(aclService, resTranslator, "7. Construye respuesta legado")
+
+Rel(cbOcrClient, tokenProvider, "Solicita Bearer token (scope ocr)")
+Rel(tokenProvider, keycloak, "Client Credentials grant", "HTTP POST /token")
+Rel(cbStorage, s3, "PutObject / GetObject", "S3 API")
+Rel(cbOcrClient, ocrApi, "Contrato HTTP OCR v1", "HTTP + JWT (scope ocr)")
+Rel(health, ocrApi, "Sonda de readiness", "HTTP")
+Rel(telemetry, obs, "/metrics, OTLP :4318 y stdout JSON", "HTTP / stdout")
+
+SHOW_LEGEND()
+@enduml

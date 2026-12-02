@@ -1,5 +1,5 @@
 @startuml
-title Subida de documento al sistema Modernizado (Fase 2 — Sin UI nueva)\nDiagrama de secuencia (Orquestación vs. Coreografía)
+title Subida de documento al sistema modernizado (estado final, Fases 1+2)\nDiagrama de secuencia (Orquestación vs. Coreografía)
 autonumber "(0)"
 skinparam backgroundColor #FFFFFF
 skinparam defaultFontName sans-serif
@@ -40,7 +40,7 @@ end box
 
 box "Búsqueda (Fase 2)" #FAF5FF
   participant "Search\nService" as Search
-  database "Search\nDB/Index" as SearchDB
+  database "Elasticsearch\npaperless_documents_v2" as SearchDB
 end box
 
 == 1. Recepción en Paperless-ngx (SPA existente) y Orquestación en Celery ==
@@ -105,7 +105,7 @@ else Rama B — Coreografía: Indexación autónoma en Microservicio de Búsqued
   RMQ ->> Search : Consume OcrCompleted\n(cola search.indexing)
   activate Search
   Search -> Search : Verifica idempotencia y\narma SearchDocument
-  Search -> SearchDB : Actualiza índice propio\n(consistencia eventual)
+  Search -> SearchDB : Upsert en Elasticsearch texto + embedding\n(consistencia eventual)
   Search -> RMQ : ACK evento
   deactivate Search
 end

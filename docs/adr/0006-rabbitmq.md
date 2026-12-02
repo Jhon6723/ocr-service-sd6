@@ -106,5 +106,5 @@ Routing key `ocr.completed.v1`, propiedad AMQP `type=OcrCompleted` y header `x-s
 
 - [Evaluación de tecnologías pendientes](../evaluacion-tecnologias-pendientes.md) — secciones 3 y 4, comparación de brokers y mitigación de errores.
 - [ADR-0002: PostgreSQL como base de datos del servicio de OCR](0002-postgresql.md) — base para el outbox y el estado de los trabajos.
-- [Diagrama de la fase 2](../diagrams/phase-2.png) — cola entre los pools de OCR y búsqueda.
+- [Diagrama de la fase 2](../diagrams/historicos/phase-2.png) — cola entre los pools de OCR y búsqueda.
 - [RabbitMQ quorum queues](https://www.rabbitmq.com/docs/quorum-queues) y [dead letter exchanges](https://www.rabbitmq.com/docs/dlx).

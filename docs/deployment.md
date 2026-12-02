@@ -9,7 +9,7 @@ los scripts de `prototype/ci-cd/` y `prototype/observability/`.
   `paperless-legacy`.
 - Decisiones de infraestructura: [ADR-0018](adr/0018-despliegue-azure-vm-docker-compose.md).
 - Registro real del aprovisionamiento: [runbook de Azure](runbook-despliegue-azure-vm.md).
-- Diagrama de referencia: [cicd-azure-deployment.png](diagrams/cicd-azure-deployment.png).
+- Diagrama de referencia: [cicd-azure-deployment.png](diagrams/vigentes/cicd-azure-deployment.png).
 
 ## 1. Arquitectura del pipeline CI/CD en los cinco repositorios
 
@@ -88,7 +88,7 @@ El entorno local se compone con tres archivos:
 - `prototype/observability/docker-compose.yml`: stack de observabilidad con
   proyecto Compose propio (`observability`) y red externa `capstone-network`.
 
-Referencia visual: [observability-architecture.png](diagrams/observability-architecture.png).
+Referencia visual: [observability-architecture.png](diagrams/vigentes/observability-architecture.png).
 
 ### 2.1 Variables requeridas
 

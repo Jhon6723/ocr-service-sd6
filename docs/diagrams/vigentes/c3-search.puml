@@ -1,0 +1,79 @@
+@startuml
+!include <C4/C4_Component>
+
+UpdateElementStyle("external_container", $bgColor="#E5E7EB", $fontColor="#111827", $borderColor="#6B7280")
+
+LAYOUT_TOP_DOWN()
+skinparam dpi 140
+skinparam wrapWidth 205
+skinparam maxMessageSize 160
+
+title C4 Nivel 3 — Componentes del Microservicio de Búsqueda (repo search-service)\nClean Architecture de 4 capas: Search API (:3000), Search Indexer (:9466), ONNX E5 (ADR-0016) y Permisos (ADR-0015)
+
+Container_Ext(kong, "Kong Gateway / Search Mini UI", "HTTP (:8000 -> :3000)", "Envía consultas GET /v1/search y GET /v1/suggest con Bearer JWT del usuario (OIDC PKCE).")
+Container_Ext(ocrAdmin, "OCR Admin CLI", "ocr-service", "Invoca reconciliación por HTTP con token Client Credentials (scope search:admin).")
+Container_Ext(keycloak, "Keycloak IdP", "JWKS RS256", "Valida tokens con claims user_id, groups y scopes search / search:admin.")
+ContainerQueue_Ext(rabbitmq, "RabbitMQ", "Exchange ocr.events", "Cola quorum search.indexing, colas retry (5s / 30s / 2m) y search.indexing.dlq.")
+ContainerDb_Ext(es, "Elasticsearch 8.15", "HTTP :9200", "Índice paperless_documents_v2 (BM25 español + dense_vector 384d + context suggester) e índice processed-events.")
+
+Container_Boundary(search, "Microservicio de Búsqueda — NestJS / TypeScript (repo search-service)") {
+
+    Boundary(pLayer, "Capa Presentation y Entrypoint de Indexación") {
+        Component(searchCtrl, "SearchController + SearchJwtGuard", "HTTP API (:3000)", "GET /v1/search y GET /v1/suggest. Valida JWT (scope search) y extrae identidad documental (user_id, groups).")
+        Component(adminCtrl, "EventsController + AdminController", "HTTP API (:3000 — scope search:admin)", "Espejo idempotente POST /v1/events/ocr-completed y listado GET /v1/admin/indexed-documents.")
+        Component(healthCtrl, "HealthController", "HTTP API (:3000)", "GET /v1/health y GET /v1/health/ready (reintenta aprovisionamiento perezoso del índice).")
+        Component(amqpConsumer, "AmqpConsumerService", "Entrypoint search-indexer (:9466)", "Consume search.indexing, extrae traceparent W3C, clasifica fallos y aplica backoff progresivo 5s/30s/2m -> DLQ.")
+    }
+
+    Boundary(aLayer, "Capa Application (Casos de Uso)") {
+        Component(searchUc, "SearchDocumentsUseCase", "Use Case", "Ejecuta búsqueda paginada en modos fulltext, semantic e hybrid con resaltado de fragmentos.")
+        Component(suggestUc, "SuggestDocumentsUseCase", "Use Case", "Resuelve autocompletado por prefijo restringido a los contextos de acceso del usuario.")
+        Component(indexUc, "ProcessOcrCompletedUseCase", "Use Case", "Reclama idempotencia por event_id, genera embedding opcional de pasaje y ejecuta upsert del documento.")
+        Component(listUc, "ListIndexedDocumentsUseCase", "Use Case", "Devuelve referencias indexadas en una ventana temporal para reconciliar divergencias.")
+    }
+
+    Boundary(dLayer, "Capa Domain (Reglas y Puertos)") {
+        Component(permFilter, "PermissionFilter + SearchDocumentMapper + Validators", "Servicios de Dominio", "Política fail-closed (SEARCH_DEFAULT_VISIBILITY=restricted) por owner_user_id, viewer_user_ids y viewer_group_ids.")
+        Component(ports, "Puertos del Dominio", "Interfaces", "SearchQueryStore, SearchIndexStore, ProcessedEventStore, EmbeddingProvider y TokenVerifier.")
+    }
+
+    Boundary(iLayer, "Capa Infrastructure (Adaptadores)") {
+        Component(esAdapter, "ElasticsearchSearchAdapter + ProcessedEventStore", "Cliente Elasticsearch", "Ejecuta queries BM25 + kNN coseno (boost 0.6), completion suggester con contextos y deduplicación de eventos.")
+        Component(onnxProvider, "TransformersEmbeddingProvider", "Transformers.js + ONNX Runtime", "Inferencia local en CPU de intfloat/multilingual-e5-small (384d, prefijos passage: y query:, volumen hf-cache).")
+        Component(joseVerifier, "JoseTokenVerifier", "jose JWKS", "Verifica firmas RS256, audiencia search-api, alcances y claims numéricos de permisos.")
+        Component(amqpRetry, "AmqpConnectionService + AmqpRetryPublisher", "amqplib", "Gestiona conexión resiliente, colas TTL escalonadas y desvío de mensajes venenosos a DLQ.")
+    }
+}
+
+Rel(kong, searchCtrl, "GET /v1/search y /v1/suggest", "HTTP + Bearer JWT (scope search)")
+Rel(ocrAdmin, adminCtrl, "POST /v1/events/ocr-completed y GET /v1/admin/indexed-documents", "HTTP + JWT (scope search:admin)")
+Rel(rabbitmq, amqpConsumer, "Entrega OcrCompleted (ocr.completed.v1)", "AMQP :5672")
+
+Rel(searchCtrl, searchUc, "Consulta documentos")
+Rel(searchCtrl, suggestUc, "Solicita sugerencias")
+Rel(adminCtrl, indexUc, "Reemite evento idempotente")
+Rel(adminCtrl, listUc, "Consulta ventana")
+Rel(amqpConsumer, indexUc, "Procesa evento AMQP")
+Rel(amqpConsumer, amqpRetry, "Publica reintento o rechaza a DLQ")
+
+Rel(searchUc, permFilter, "Construye filtro de visibilidad")
+Rel(suggestUc, permFilter, "Deriva contextos user:id / group:id")
+Rel(indexUc, permFilter, "Valida y proyecta OcrCompleted")
+Rel(searchUc, ports, "Usa SearchQueryStore y EmbeddingProvider")
+Rel(suggestUc, ports, "Usa SearchQueryStore")
+Rel(indexUc, ports, "Usa ProcessedEventStore, EmbeddingProvider y SearchIndexStore")
+Rel(listUc, ports, "Usa SearchQueryStore")
+
+Rel_U(esAdapter, ports, "Implementa SearchQueryStore, SearchIndexStore y ProcessedEventStore")
+Rel_U(onnxProvider, ports, "Implementa EmbeddingProvider")
+Rel_U(joseVerifier, ports, "Implementa TokenVerifier")
+
+Rel(searchCtrl, joseVerifier, "Verifica token")
+Rel(adminCtrl, joseVerifier, "Verifica token admin")
+Rel(joseVerifier, keycloak, "Descarga JWKS", "HTTP")
+Rel(esAdapter, es, "Índices paperless_documents_v2 y processed-events", "HTTP :9200")
+Rel(healthCtrl, esAdapter, "Verifica cluster e índice")
+Rel(amqpRetry, rabbitmq, "Publica en search.indexing.retry.*", "AMQP :5672")
+
+SHOW_LEGEND()
+@enduml

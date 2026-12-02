@@ -59,5 +59,5 @@ Compromisos:
 
 - [ADR-0001: Node.js + TypeScript + NestJS para el servicio de OCR](0001-nestjs-node-typescript.md).
 - [Análisis de arquitectura de OCR](../analisis-arquitectura-ocr.md) — frontera del servicio y almacenamiento propuesto.
-- [Diagrama de la fase 1](../../../diagrams/phase-1.png) — pool de OCR con base de datos propia.
+- [Diagrama de la fase 1](../diagrams/historicos/phase-1.png) — pool de OCR con base de datos propia.
 - [Configuración de base de datos del monolito actual](../../../../paperless-ngx/src/paperless/settings/custom.py) — referencia del sistema legado, no del servicio nuevo.

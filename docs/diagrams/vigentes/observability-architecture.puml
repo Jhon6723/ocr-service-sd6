@@ -45,14 +45,14 @@ node {
 package "capstone-network" as net {
 
   package "Aplicaciones" as apps {
+    node "paperless-webserver :8000\n+ plugin AclOcrParser\n+ paperless-ocr-events" as paperless <<app>>
+    node "acl :3000\n/metrics" as acl <<app>>
+    node "ocr-api :3001\n/metrics" as ocrapi <<app>>
+    node "ocr-relay\n/metrics :9464" as relay <<app>>
+    node "ocr-worker\n/metrics :9465" as worker <<app>>
+    node "search-api :3000\n/metrics" as searchapi <<app>>
+    node "search-indexer\n/metrics :9466" as indexer <<app>>
     node "search-front-end\nsearch-ui :3000" as front <<app>>
-    node "acl :3000" as acl <<app>>
-    node "ocr-api :3001" as ocrapi <<app>>
-    node "ocr-relay" as relay <<app>>
-    node "ocr-worker" as worker <<app>>
-    node "paperless-webserver :8000\npaperless-ocr-events" as paperless <<app>>
-    node "search-api :3000" as searchapi <<app>>
-    node "search-indexer" as indexer <<app>>
   }
 
   package "Infraestructura" as infra {
@@ -79,8 +79,8 @@ actor "Operador\n(tunel SSH)" as ops
 apps --> promtail : stdout JSON
 promtail --> loki : push /loki/api/v1/push
 
-' --- Metricas ---
-apps ..> prometheus : /metrics\n(pendiente #62 / #8)
+' --- Metricas (13 targets UP en produccion) ---
+apps --> prometheus : /metrics\n(HTTP :3000/:3001 y workers :9464-:9466)
 rabbit --> prometheus : /metrics/per-object
 cadvisor --> prometheus : /metrics
 nodeexp --> prometheus : /metrics
@@ -88,19 +88,21 @@ loki --> prometheus : /metrics
 tempo --> prometheus : /metrics
 grafana --> prometheus : /metrics
 
-' --- Trazas: export OTLP de las apps y contexto propagado ---
-apps --> tempo : OTLP 4318 (spans)
-front -[#7C3AED,dashed]-> acl : contexto de traza
-acl -[#7C3AED,dashed]-> ocrapi : POST /acl/v1/parse
-ocrapi -[#7C3AED,dashed]-> rabbit : OcrRequested
-rabbit -[#7C3AED,dashed]-> searchapi : OcrCompleted
-searchapi -[#7C3AED,dashed]-> tempo : export del span
+' --- Trazas: export OTLP de las apps y propagacion W3C extremo a extremo ---
+apps --> tempo : OTLP HTTP :4318 (spans)
+paperless -[#7C3AED,dashed]-> acl : traceparent\nPOST /acl/v1/parse
+acl -[#7C3AED,dashed]-> ocrapi : traceparent\nPOST /v1/ocr/jobs
+ocrapi -[#7C3AED,dashed]-> relay : outbox traceparent
+relay -[#7C3AED,dashed]-> rabbit : JobQueued (headers AMQP)
+rabbit -[#7C3AED,dashed]-> worker : JobQueued -> Scribe.js
+worker -[#7C3AED,dashed]-> rabbit : OcrCompleted (outbox)
+rabbit -[#7C3AED,dashed]-> indexer : OcrCompleted -> ONNX + ES
 
 ' --- Convergencia en Grafana ---
 loki --> grafana : datasource Loki
 prometheus --> grafana : datasource Prometheus
 tempo --> grafana : datasource Tempo
-grafana --> ops : 127.0.0.1:3030\nssh -L 3030:127.0.0.1:3030
+grafana --> ops : 127.0.0.1:3030 / :9090 / :3100\nssh -L 3030:... -L 9090:... -L 3100:...
 
 note right of promtail
   Solo contenedores de capstone-network.
@@ -112,9 +114,10 @@ note right of promtail
 end note
 
 note bottom of tempo
-  Recibe OTLP de search-front-end -> ACL ->
-  OCR -> RabbitMQ -> Search. En Grafana,
-  trace_id enlaza Loki <-> Tempo.
+  Propagacion W3C (traceparent) por HTTP
+  y cabeceras AMQP: plugin -> ACL -> OCR API
+  -> Relay/Worker -> Search Indexer.
+  En Grafana, trace_id enlaza Loki <-> Tempo.
 end note
 
 note bottom of grafana

@@ -1,5 +1,5 @@
 @startuml
-title Subida de documento al sistema Modernizado (Fase 2 — Sin UI nueva)\nVista vertical de componentes y canales (estilo Saga)
+title Subida de documento al sistema modernizado (estado final, Fases 1+2)\nVista vertical de componentes y canales (estilo Saga)
 top to bottom direction
 skinparam backgroundColor #FFFFFF
 skinparam defaultFontName sans-serif
@@ -49,7 +49,7 @@ package "5. Microservicio de Búsqueda (Suscriptor Coreografiado)" as PkgSearch 
   rectangle "Pool Microservicio de Búsqueda\n(Search Service)\n<<Consumidor coreografiado>>" as SearchService #DDD6FE {
     rectangle "<<aggregate>>\nSearchDocument" as SearchAgg #C4B5FD
   }
-  database "Almacén e Índice Search\n(Motor de búsqueda propio)" as SearchDB #EDE9FE
+  database "Elasticsearch paperless_documents_v2\n(analizador español + dense_vector 384\nembeddings multilingual-e5-small locales)" as SearchDB #EDE9FE
 }
 
 User -down-> LegacyAPI : "(1) POST /api/documents/post_document/\n(sube archivo desde SPA actual)"
@@ -76,7 +76,7 @@ CeleryWorker -up-> LegacyFS : "(17a) Guarda original,\narchive.pdf y miniatura"
 
 OcrWorker -down-> EventBus : "(14b) [Coreografía] OutboxRelay publica\nOcrCompleted (job_id, external_reference, texto, result_ref)"
 EventBus -down-> SearchService : "(15b) [Coreografía] Suscriptor Search\nconsume evento OcrCompleted"
-SearchService -down-> SearchDB : "(16b) Indexa texto y metadatos\nen su propio almacén (consistencia eventual)"
+SearchService -down-> SearchDB : "(16b) Indexa texto, metadatos y embedding ONNX\nen Elasticsearch (consistencia eventual)"
 
 legend bottom
   |= Patrón |= Tramo del flujo |
