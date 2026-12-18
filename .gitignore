@@ -13,6 +13,8 @@ build/
 .env.*
 !.env.example
 !.env.production.example
+*.pem
+!pocs/kong-poc/keys/test-only-jwt-public.pem
 
 # Artefactos que prototype/ci-cd/deploy.sh renderiza en la VM (ADR-0018)
 keycloak/realm-export.prod.json
