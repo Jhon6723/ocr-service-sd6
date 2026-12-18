@@ -1,6 +1,6 @@
 # OCR Service
 
-Scaffold del servicio OCR con arquitectura de cuatro capas, entradas separadas para API, Worker, relay del outbox y administración.
+Microservicio OCR en NestJS y TypeScript con arquitectura de cuatro capas (API HTTP v1, Worker con Scribe.js, relay del outbox y CLI de administración) y orquestación central del capstone de modernización de Paperless-ngx (Kong Gateway, Keycloak, PostgreSQL, RabbitMQ, MinIO/S3, observabilidad y despliegue en Azure VM).
 
 ## Requisitos
 
@@ -461,7 +461,7 @@ El proyecto incluye:
 - Contratos `JobQueued` y `OcrCompleted` con los cinco campos de ADR-0006.
 - Casos de uso `CreateJobUseCase`, `GetJobStatusUseCase`, `GetJobResultUseCase` y `ProcessJobUseCase`.
 - `JobsController`, DTOs, mapeo de estados públicos y contrato HTTP OCR v1.
-- Módulo de composición con adaptadores reales seleccionados por entorno y fallback in-memory de scaffold.
+- Módulo de composición con adaptadores productivos seleccionados por entorno (PostgreSQL, RabbitMQ, S3/MinIO, Scribe.js y Keycloak JWKS) y respaldo in-memory para pruebas unitarias.
 - Persistencia PostgreSQL opcional de `ocr_job`, `outbox_message` y `processed_message` con TypeORM y transacciones, activa cuando `DATABASE_URL` está definida; el resultado OCR (texto, páginas y warnings) se guarda en `ocr_job`.
 - Relay del outbox con polling, `FOR UPDATE SKIP LOCKED`, publisher confirms, timeout de publicación, reintentos acotados y entrada `start:relay` separada.
 - Publicador `amqplib` y consumidor AMQP alineados con la topología y los contratos de ADR-0006, con deduplicación por `messageId` y cierre ordenado.
@@ -470,7 +470,7 @@ El proyecto incluye:
 - Logs JSON de una línea con `correlation_id` y `job_id` en ACL, API, relay y Worker.
 - Pruebas unitarias, arquitectónicas, e2e de API y e2e de Compose.
 
-Los adaptadores in-memory solo sirven para pruebas y para ejecutar el scaffold sin infraestructura: los caminos reales se seleccionan por entorno — PostgreSQL con DATABASE_URL, RabbitMQ con RABBITMQ_URL, S3-compatible con S3_ENDPOINT y Scribe.js con OCR_ENGINE=scribe. Sin esas variables el motor temporal falla de forma controlada con ENGINE_UNAVAILABLE.
+Los adaptadores in-memory solo sirven para pruebas y para ejecutar el servicio sin infraestructura externa: los caminos reales se seleccionan por entorno — PostgreSQL con DATABASE_URL, RabbitMQ con RABBITMQ_URL, S3-compatible con S3_ENDPOINT y Scribe.js con OCR_ENGINE=scribe. Sin esas variables el motor temporal falla de forma controlada con ENGINE_UNAVAILABLE.
 
 El Worker consume mensajes reales y ejecuta `ProcessJobUseCase` con los adaptadores seleccionados por entorno. El resultado OCR se persiste en PostgreSQL (texto, páginas y warnings). La suite de Compose cubre el camino feliz con texto y PDF buscable, la publicación de `OcrCompleted`, la correlación en ACL/API/Worker (`verify:logs` añade el relay), seguridad con Keycloak, rollback, DLQ, documento cifrado, apertura del circuit breaker y consumo con dos réplicas del Worker. El evento OcrCompleted ya transporta el cuerpo enriquecido de ADR-0015 (result_text, result_ref y metadatos documentales), que el indexador del Microservicio de Búsqueda consume desde search.indexing enlazada a ocr.events. La integración AMQP cubre topología, confirms, enrutamiento de reintento, deduplicación y cierre ordenado.
 
