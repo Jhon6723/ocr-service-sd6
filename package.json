@@ -2,7 +2,7 @@
   "name": "ocr-service",
   "version": "0.1.0",
   "private": true,
-  "description": "OCR service scaffold with clean four-layer architecture, API, Worker and administrative entry points",
+  "description": "OCR microservice with clean four-layer architecture (API, Worker, outbox relay, and admin CLI) and system orchestration for Paperless-ngx modernization",
   "scripts": {
     "build": "tsc -p tsconfig.build.json && npm run copy:assets && tsc -p tsconfig.migrations.json",
     "copy:assets": "node -e \"const fs=require('fs'),p='dist/jobs/infrastructure/ocr';fs.mkdirSync(p,{recursive:true});fs.copyFileSync('src/jobs/infrastructure/ocr/scribe-runner.mjs',p+'/scribe-runner.mjs')\"",
